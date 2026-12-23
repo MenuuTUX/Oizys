@@ -12,6 +12,7 @@ import SwiftUI
  */
 final class OizysMenuBar: NSObject, NSWindowDelegate {
     private let model = OizysModel()
+    var paused: Bool { model.paused }
     private var item: NSStatusItem?
     private var panel: NSPanel?
     private var monitors: [Any] = []
@@ -27,23 +28,21 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
 
     /// `quit` is passed in because the two variants end differently: production just
     /// terminates, and a debug session has a driver handover to finish first.
-    func install(quit: @escaping () -> Void) {
+    func install(quit: @escaping () -> Void, controlDriver: ((OizysModel.DriverAction) -> Void)? = nil) {
         quitAction = quit
+        model.controlDriver = controlDriver
         model.onServiceChange = { [weak self] in self?.syncIcon() }
         if Self.extraVisible { makeItem() }
 
         model.watchDisplays { [weak self] added in
             guard let self else { return }
-            self.model.refresh()
+            self.syncIcon()
             ConnectOverlay.announce(added, model: self.model)
         }
         refreshNow()
-        model.refreshSlowly()
-        // Sidecar auto-connect arms its own push triggers and then costs nothing until one
-        // fires. It reads the switch on every decision, so an installed watcher with the
-        // setting off does nothing at all.
+        model.reloadSettings()
+        // Auto-connect starts listening only after the settings opt in.
         SidecarAuto.shared.start { [model] in model.sidecarSettings }
-        retick(fast: false)
         NotificationCenter.default.addObserver(self, selector: #selector(extraVisibilityChanged),
                                                name: .oizysExtraVisibilityChanged, object: nil)
     }
@@ -90,12 +89,14 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
     /// which already exist. A timer only runs while there is something to watch.
     private func retick(fast: Bool) {
         tick?.invalidate(); tick = nil
-        guard fast || model.dockPresent else { return }
+        guard fast || (model.dockPresent && !model.paused) else { return }
         tick = Timer.scheduledTimer(withTimeInterval: fast ? 1.5 : 20, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.model.refresh()
             self.syncIcon()
-            if !self.model.dockPresent, self.panel == nil { self.retick(fast: false) }
+            if !self.model.dockPresent, self.panel == nil, self.window?.isKeyWindow != true {
+                self.retick(fast: false)
+            }
         }
     }
 
@@ -103,7 +104,7 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
     func refreshNow() {
         model.refresh()
         syncIcon()
-        retick(fast: panel != nil)
+        retick(fast: panel != nil || window?.isKeyWindow == true)
     }
 
     private func syncIcon() {
@@ -134,7 +135,7 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
     private func showPanel() {
         guard let button = item?.button, let bar = button.window else { return }
         model.refresh()
-        model.refreshSlowly()
+        model.reloadSettings()
         syncIcon()
         let size = NSSize(width: 330, height: 560)
         let content = NSHostingView(rootView:
@@ -204,7 +205,17 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
         retick(fast: false)
     }
 
-    func windowDidResignKey(_ notification: Notification) { closePanel() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let window, notification.object as? NSWindow === window { refreshNow() }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if let window, notification.object as? NSWindow === window {
+            retick(fast: panel != nil)
+        } else {
+            closePanel()
+        }
+    }
 
     private func showMenu() {
         refreshNow()
@@ -214,11 +225,15 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
         if model.dockPresent && !model.screenRecordingGranted {
             menu.addItem(menuItem("Grant Screen Recording…", action: #selector(grantRecording),
                                   symbol: "record.circle"))
-        } else {
-            menu.addItem(menuItem(model.running ? "Stop Oizys" : "Start Oizys",
+        } else if model.dockCount != 0 || model.running || model.paused {
+            let title = model.paused ? "Resume dock displays" : model.running
+                ? (model.controlDriver == nil ? "Stop Oizys" : "Pause dock displays") : "Start Oizys"
+            menu.addItem(menuItem(title,
                                   action: #selector(toggleDriver),
-                                  symbol: model.running ? "stop.fill" : "play.fill"))
+                                  symbol: model.running && !model.paused ? "pause.fill" : "play.fill"))
         }
+        menu.addItem(menuItem("Open Displays settings…", action: #selector(openDisplays),
+                              symbol: "display"))
         menu.addItem(menuItem("Open Oizys…", action: #selector(openWindowFromMenu),
                               key: ",", symbol: "slider.horizontal.3"))
         if let extraMenu {
@@ -251,9 +266,10 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
     }
 
     @objc private func toggleDriver() {
-        model.running ? model.stop() : model.start()
+        model.running && !model.paused ? model.stop() : model.start()
         syncIcon()
     }
+    @objc private func openDisplays() { DisplaySettings.openDisplaysSettings() }
     @objc private func grantRecording() { model.requestScreenRecording() }
     @objc private func quitNow() { quitAction?() }
 
@@ -263,7 +279,6 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
 
     func openWindow(initial: Panel) {
         closePanel()
-        refreshNow()
         model.refreshSlowly()
         if let window {
             window.makeKeyAndOrderFront(nil)
@@ -276,17 +291,19 @@ final class OizysMenuBar: NSObject, NSWindowDelegate {
         window.title = "Oizys"
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.contentView = NSHostingView(rootView: MenuWindow(model: model, initial: initial))
         window.center()
+        self.window = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        self.window = window
     }
 
     func shutdown() {
         NotificationCenter.default.removeObserver(self, name: .oizysExtraVisibilityChanged, object: nil)
-        tick?.invalidate(); tick = nil
+        window?.delegate = nil
         closePanel()
+        tick?.invalidate(); tick = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
     }
 }

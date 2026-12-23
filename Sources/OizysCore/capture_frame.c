@@ -49,11 +49,12 @@ OizysCaptureOutput *oizys_output_create(OizysDriver *driver, uint8_t head, dispa
 void oizys_output_disable(OizysCaptureOutput *o) {
     os_unfair_lock_lock(&o->lock);
     atomic_store(&o->enabled, false);
-    if (o->pending) CFRelease(o->pending);
+    CMSampleBufferRef pending = o->pending, last = o->last;
     o->pending = NULL;
-    if (o->last) CFRelease(o->last);
     o->last = NULL;
     os_unfair_lock_unlock(&o->lock);
+    if (pending) CFRelease(pending);
+    if (last) CFRelease(last);
 }
 
 void oizys_output_fail(OizysCaptureOutput *o, const char *message) {
@@ -97,35 +98,26 @@ static void dump_frame(CVPixelBufferRef pixels, const char *path) {
     CGImageRelease(image);
 }
 
-static void present(OizysCaptureOutput *o, CMSampleBufferRef sample, uint64_t displayed,
-                    const OizysDirtyRect *rects, int rect_count) {
-    uint64_t started = mach_absolute_time();
-    CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
-    if (!pixels || CVPixelBufferGetPixelFormatType(pixels) != kCVPixelFormatType_32BGRA) {
-        return;
-    }
-    if (CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
-        oizys_output_fail(o, "could not lock captured pixels");
-        return;
-    }
+/* Diagnostics that have to read the pixels. Presenting usually does not. */
+static void inspect(OizysCaptureOutput *o, CVPixelBufferRef pixels) {
+    int frame = atomic_load(&o->frames);
+    bool dump = (frame == 0 || frame == 30) && oizys_config()->capture_dump_frames;
+    bool measure = frame % 60 == 0 && strcmp(oizys_config()->log_level, "debug") == 0;
+    if (!dump && !measure) return;
+    if (CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
     const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(pixels);
-    if (!base) {
-        CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
-        return;
-    }
     size_t stride = CVPixelBufferGetBytesPerRow(pixels);
     uint32_t width = (uint32_t)CVPixelBufferGetWidth(pixels);
     uint32_t height = (uint32_t)CVPixelBufferGetHeight(pixels);
-    int frame = atomic_load(&o->frames);
 
-    if ((frame == 0 || frame == 30) && OIZYS_DIAGNOSTICS && oizys_config()->capture_dump_frames) {
+    if (dump) {
         char path[128];
         snprintf(path, sizeof(path), "logs/capture-head%u-frame%d.png", o->head, frame);
         dump_frame(pixels, path);
     }
     /* A near-black desktop and a broken encoder look identical on the panel. Report what we
        are actually being handed so the log can tell them apart. */
-    if (OIZYS_DIAGNOSTICS && frame % 60 == 0 && strcmp(oizys_config()->log_level, "debug") == 0) {
+    if (measure && base) {
         unsigned long total = 0;
         unsigned peak = 0, sampled = 0;
         for (uint32_t y = 0; y < height; y += 8) {
@@ -140,17 +132,44 @@ static void present(OizysCaptureOutput *o, CMSampleBufferRef sample, uint64_t di
         fprintf(stderr, "head %u frame %d: mean luma %lu/255, peak %u/255\n", o->head, frame,
                 sampled ? total / sampled : 0, peak);
     }
-
-    if (rect_count > 0) { o->rect_frames++; o->rect_total += (uint64_t)rect_count; }
-    else { o->full_pass_frames++; }
-    int result = oizys_driver_present_bgra_dirty(o->driver, o->head, base, stride, width, height,
-                                                rects, rect_count);
-    if (result < 0 && OIZYS_DIAGNOSTICS && oizys_config()->capture_dump_frames) {
-        char path[96];
-        snprintf(path, sizeof(path), "logs/failed-capture-head%u.png", o->head);
-        dump_frame(pixels, path);
-    }
     CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
+}
+
+static bool present(OizysCaptureOutput *o, CMSampleBufferRef sample, uint64_t displayed,
+                    const OizysDirtyRect *rects, int rect_count) {
+    uint64_t started = mach_absolute_time();
+    CVPixelBufferRef pixels = CMSampleBufferGetImageBuffer(sample);
+    if (!pixels || CVPixelBufferGetPixelFormatType(pixels) != kCVPixelFormatType_32BGRA) {
+        return false;
+    }
+    if (OIZYS_DIAGNOSTICS) inspect(o, pixels);
+    if (OIZYS_DIAGNOSTICS) {
+        if (rect_count > 0) { o->rect_frames++; o->rect_total += (uint64_t)rect_count; }
+        else { o->full_pass_frames++; }
+    }
+    int result = oizys_driver_present_surface(o->driver, o->head, CVPixelBufferGetIOSurface(pixels),
+                                              rects, rect_count);
+    if (result > 0) {
+        if (CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+            oizys_output_fail(o, "could not lock captured pixels");
+            return false;
+        }
+        const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(pixels);
+        if (!base) {
+            CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
+            return false;
+        }
+        result = oizys_driver_present_bgra_dirty(
+            o->driver, o->head, base, CVPixelBufferGetBytesPerRow(pixels),
+            (uint32_t)CVPixelBufferGetWidth(pixels), (uint32_t)CVPixelBufferGetHeight(pixels),
+            rects, rect_count);
+        if (result < 0 && OIZYS_DIAGNOSTICS && oizys_config()->capture_dump_frames) {
+            char path[96];
+            snprintf(path, sizeof(path), "logs/failed-capture-head%u.png", o->head);
+            dump_frame(pixels, path);
+        }
+        CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
+    }
     if (result < 0) {
         oizys_output_fail(o, "desktop presentation failed; see logs/run.log");
     } else {
@@ -172,6 +191,7 @@ static void present(OizysCaptureOutput *o, CMSampleBufferRef sample, uint64_t di
             }
         }
     }
+    return result >= 0;
 }
 
 static void consume(OizysCaptureOutput *o) {
@@ -184,15 +204,18 @@ static void consume(OizysCaptureOutput *o) {
     o->pending = NULL; o->scheduled = false; o->pending_rect_count = 0;
     os_unfair_lock_unlock(&o->lock);
     if (!sample) return;
-    if (atomic_load(&o->enabled)) {
-        present(o, sample, timestamp, rects, rect_count);
+    if (atomic_load(&o->enabled) && present(o, sample, timestamp, rects, rect_count)) {
         os_unfair_lock_lock(&o->lock);
-        CMSampleBufferRef previous = o->last;
-        o->last = (CMSampleBufferRef)CFRetain(sample);
+        /* Transfer the pending retain to the repaint cache unless shutdown
+           released it while the synchronous USB submission was in flight. */
+        if (atomic_load(&o->enabled)) {
+            CMSampleBufferRef previous = o->last;
+            o->last = sample;
+            sample = previous;
+        }
         os_unfair_lock_unlock(&o->lock);
-        if (previous) CFRelease(previous);
     }
-    CFRelease(sample);
+    if (sample) CFRelease(sample);
 }
 
 void oizys_output_repaint(OizysCaptureOutput *o) {
@@ -219,7 +242,8 @@ void oizys_output_enqueue(OizysCaptureOutput *o, CMSampleBufferRef sample, int s
      * lists; if the union no longer fits, give up on rects for this frame and let the
      * damage ledger read the whole surface, which is always correct.
      */
-    if (o->pending) { CFRelease(o->pending); o->dropped++; }
+    CMSampleBufferRef replaced = o->pending;
+    if (replaced) o->dropped++;
     else o->pending_rect_count = 0;
     if (rect_count == 0 || o->pending_rect_count + rect_count > OIZYS_CAPTURE_MAX_RECTS) {
         o->pending_rect_count = -1;
@@ -231,6 +255,7 @@ void oizys_output_enqueue(OizysCaptureOutput *o, CMSampleBufferRef sample, int s
     o->pending = (CMSampleBufferRef)CFRetain(sample); o->pending_time = timestamp;
     bool schedule = !o->scheduled; o->scheduled = true;
     os_unfair_lock_unlock(&o->lock);
+    if (replaced) CFRelease(replaced);
     if (schedule) dispatch_async(o->worker, ^{ consume(o); });
 }
 

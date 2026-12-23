@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0D9C3939943FB277F3DBF00D /* Capture.swift in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 0EEB566E0BCDC6A7067DF4BD /* Capture.swift */; };
 		58C4C896F87DA4741763AC5A /* ConfigStore.swift in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = DE1672BC58629EB9C49013C0 /* ConfigStore.swift */; };
+		3490B4578D4D3B6F6EFC7390 /* GpuEncoder.swift in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = F5361EE42E8D51F4055431E0 /* GpuEncoder.swift */; };
 		326FE7DE0BCBCED53738EE4F /* OizysLifecycle.swift in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 2D523F3D48DA3B99FC5AE500 /* OizysLifecycle.swift */; };
 		012A7339043C5873D643D87D /* VirtualDisplay.swift in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 28A8EB7B7AA353DF636743BA /* VirtualDisplay.swift */; };
 		E499DB1DF7B0EFF40D266039 /* bench.c in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 458C2E28700DA1184E0BDAC2 /* bench.c */; };
@@ -36,6 +37,8 @@
 		CD4EC709DB5686D7AA3442AD /* CoreVideo in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = A3F3E1021F96963433BFA361 /* CoreVideo.framework */; };
 		03155F9FEDE50209E6063BCA /* IOKit in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 68DCEA15427C44547CD3DD3F /* IOKit.framework */; };
 		674F6CD69A8BE31E14F19C99 /* IOUSBHost in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 133E45B6B4E8778A6A1357F7 /* IOUSBHost.framework */; };
+		0A32CE2BE0D6023D547667D1 /* IOSurface in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 858F69A6FBEA17974E952046 /* IOSurface.framework */; };
+		F748EA4BA13B6C5A258EA4B4 /* Metal in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = F37BB2FDC07B4D78FD72DD28 /* Metal.framework */; };
 		059233F9738D70C186BC0FD0 /* Security in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 1611D29C69F038A379A6256B /* Security.framework */; };
 		A9154007EEA9095298E078A8 /* ScreenCaptureKit in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = 508FCEC1FFB54BE8DE65E6C0 /* ScreenCaptureKit.framework */; };
 		3665E4520DE4A926D94D6F93 /* ImageIO in OizysCoreDylib */ = {isa = PBXBuildFile; fileRef = A97F0B1BA1D23D3882C9D6D0 /* ImageIO.framework */; };
@@ -46,6 +49,7 @@
 		5EAB7C7200A4A36E79F0BD4B /* tui.c in oizys */ = {isa = PBXBuildFile; fileRef = DBCCD12D988454B33AC263B1 /* tui.c */; };
 		D5A83486A57253F7F74C7383 /* Capture.swift in oizys */ = {isa = PBXBuildFile; fileRef = 0EEB566E0BCDC6A7067DF4BD /* Capture.swift */; };
 		39BF92B23AA03B51EB79FB7B /* ConfigStore.swift in oizys */ = {isa = PBXBuildFile; fileRef = DE1672BC58629EB9C49013C0 /* ConfigStore.swift */; };
+		92A20BF911E2421AB9703D34 /* GpuEncoder.swift in oizys */ = {isa = PBXBuildFile; fileRef = F5361EE42E8D51F4055431E0 /* GpuEncoder.swift */; };
 		D7003A3070DFFAB95CE14744 /* OizysLifecycle.swift in oizys */ = {isa = PBXBuildFile; fileRef = 2D523F3D48DA3B99FC5AE500 /* OizysLifecycle.swift */; };
 		100A6C539A6B479B793574F4 /* VirtualDisplay.swift in oizys */ = {isa = PBXBuildFile; fileRef = 28A8EB7B7AA353DF636743BA /* VirtualDisplay.swift */; };
 		9AABA441294486640DED0716 /* bench.c in oizys */ = {isa = PBXBuildFile; fileRef = 458C2E28700DA1184E0BDAC2 /* bench.c */; };
@@ -72,6 +76,8 @@
 		E2CFBD53D06CB0AF9F8C68F0 /* CoreVideo in oizys */ = {isa = PBXBuildFile; fileRef = A3F3E1021F96963433BFA361 /* CoreVideo.framework */; };
 		A9EFB3805F6EEA56B4DAF016 /* IOKit in oizys */ = {isa = PBXBuildFile; fileRef = 68DCEA15427C44547CD3DD3F /* IOKit.framework */; };
 		919AE2A95B0C5D644C0B0A4C /* IOUSBHost in oizys */ = {isa = PBXBuildFile; fileRef = 133E45B6B4E8778A6A1357F7 /* IOUSBHost.framework */; };
+		928020D046A78243EF8A5C42 /* IOSurface in oizys */ = {isa = PBXBuildFile; fileRef = 858F69A6FBEA17974E952046 /* IOSurface.framework */; };
+		4D5D4268D0DD2CAA2F929BC0 /* Metal in oizys */ = {isa = PBXBuildFile; fileRef = F37BB2FDC07B4D78FD72DD28 /* Metal.framework */; };
 		8C44EB2C7E51A858EA28C08E /* Security in oizys */ = {isa = PBXBuildFile; fileRef = 1611D29C69F038A379A6256B /* Security.framework */; };
 		5FF9241A4929305E790423D6 /* ScreenCaptureKit in oizys */ = {isa = PBXBuildFile; fileRef = 508FCEC1FFB54BE8DE65E6C0 /* ScreenCaptureKit.framework */; };
 		64E196210333828D5E4066B1 /* ImageIO in oizys */ = {isa = PBXBuildFile; fileRef = A97F0B1BA1D23D3882C9D6D0 /* ImageIO.framework */; };
@@ -103,6 +109,8 @@
 		597E7A89B68EA17A3430D708 /* CoreVideo in OizysApp */ = {isa = PBXBuildFile; fileRef = A3F3E1021F96963433BFA361 /* CoreVideo.framework */; };
 		6F88414CF130858C59AA217D /* IOKit in OizysApp */ = {isa = PBXBuildFile; fileRef = 68DCEA15427C44547CD3DD3F /* IOKit.framework */; };
 		54411BBD899E95D21527F1E4 /* IOUSBHost in OizysApp */ = {isa = PBXBuildFile; fileRef = 133E45B6B4E8778A6A1357F7 /* IOUSBHost.framework */; };
+		687440D9C01F534EFB19B919 /* IOSurface in OizysApp */ = {isa = PBXBuildFile; fileRef = 858F69A6FBEA17974E952046 /* IOSurface.framework */; };
+		E186483B342FB91EA0A1C4ED /* Metal in OizysApp */ = {isa = PBXBuildFile; fileRef = F37BB2FDC07B4D78FD72DD28 /* Metal.framework */; };
 		0C25C2CF02C6CA02EDB3102D /* Security in OizysApp */ = {isa = PBXBuildFile; fileRef = 1611D29C69F038A379A6256B /* Security.framework */; };
 		56BC197363A3A409EF57A8DC /* ScreenCaptureKit in OizysApp */ = {isa = PBXBuildFile; fileRef = 508FCEC1FFB54BE8DE65E6C0 /* ScreenCaptureKit.framework */; };
 		03E516F4261AD33BFB2D4940 /* ImageIO in OizysApp */ = {isa = PBXBuildFile; fileRef = A97F0B1BA1D23D3882C9D6D0 /* ImageIO.framework */; };
@@ -116,6 +124,8 @@
 		28C30B170DC24869DCDB9751 /* CoreVideo in OizysTests */ = {isa = PBXBuildFile; fileRef = A3F3E1021F96963433BFA361 /* CoreVideo.framework */; };
 		FAD65D7B705FAF8F1FF08123 /* IOKit in OizysTests */ = {isa = PBXBuildFile; fileRef = 68DCEA15427C44547CD3DD3F /* IOKit.framework */; };
 		83269B47315DC0575272A7DA /* IOUSBHost in OizysTests */ = {isa = PBXBuildFile; fileRef = 133E45B6B4E8778A6A1357F7 /* IOUSBHost.framework */; };
+		3D75016B494C4A53495AC33A /* IOSurface in OizysTests */ = {isa = PBXBuildFile; fileRef = 858F69A6FBEA17974E952046 /* IOSurface.framework */; };
+		D89DD4642FA0801CF77B160E /* Metal in OizysTests */ = {isa = PBXBuildFile; fileRef = F37BB2FDC07B4D78FD72DD28 /* Metal.framework */; };
 		C28D789674D27139E6508E00 /* Security in OizysTests */ = {isa = PBXBuildFile; fileRef = 1611D29C69F038A379A6256B /* Security.framework */; };
 		5AEC08A05F7B01E7BFFCD959 /* ScreenCaptureKit in OizysTests */ = {isa = PBXBuildFile; fileRef = 508FCEC1FFB54BE8DE65E6C0 /* ScreenCaptureKit.framework */; };
 		FD5B9E39F967CF8FB2E2A6E1 /* ImageIO in OizysTests */ = {isa = PBXBuildFile; fileRef = A97F0B1BA1D23D3882C9D6D0 /* ImageIO.framework */; };
@@ -129,6 +139,7 @@
 		2827362FAFFED6902E5BBA81 /* OizysTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OizysTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0EEB566E0BCDC6A7067DF4BD /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Capture.swift; path = Sources/OizysPlatform/Capture.swift; sourceTree = SOURCE_ROOT; };
 		DE1672BC58629EB9C49013C0 /* ConfigStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ConfigStore.swift; path = Sources/OizysPlatform/ConfigStore.swift; sourceTree = SOURCE_ROOT; };
+		F5361EE42E8D51F4055431E0 /* GpuEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GpuEncoder.swift; path = Sources/OizysPlatform/GpuEncoder.swift; sourceTree = SOURCE_ROOT; };
 		2D523F3D48DA3B99FC5AE500 /* OizysLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OizysLifecycle.swift; path = Sources/Support/OizysLifecycle.swift; sourceTree = SOURCE_ROOT; };
 		28A8EB7B7AA353DF636743BA /* VirtualDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VirtualDisplay.swift; path = Sources/OizysPlatform/VirtualDisplay.swift; sourceTree = SOURCE_ROOT; };
 		458C2E28700DA1184E0BDAC2 /* bench.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = bench.c; path = Sources/OizysCore/bench.c; sourceTree = SOURCE_ROOT; };
@@ -164,6 +175,7 @@
 		A2D30429742EC733B060EF94 /* oizys_display.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = oizys_display.h; path = Sources/OizysCore/include/oizys_display.h; sourceTree = SOURCE_ROOT; };
 		A5CF28589715AB82973C2DE8 /* oizys_dl3.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = oizys_dl3.h; path = Sources/OizysCore/include/oizys_dl3.h; sourceTree = SOURCE_ROOT; };
 		BDB6258FC55086FD38077AF6 /* oizys_encode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = oizys_encode.h; path = Sources/OizysCore/include/oizys_encode.h; sourceTree = SOURCE_ROOT; };
+		320632ED4AEEC867EA4834C3 /* oizys_gpu.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = oizys_gpu.h; path = Sources/OizysCore/include/oizys_gpu.h; sourceTree = SOURCE_ROOT; };
 		874F70ACEEE81C7D3FED7E5A /* oizys_platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = oizys_platform.h; path = Sources/OizysCore/include/oizys_platform.h; sourceTree = SOURCE_ROOT; };
 		C192731C2B7671C470B3A8F8 /* oizys_ports.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = oizys_ports.h; path = Sources/OizysCore/include/oizys_ports.h; sourceTree = SOURCE_ROOT; };
 		468FB9C93F3C92781367C06B /* oizys_profile.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = oizys_profile.h; path = Sources/OizysCore/include/oizys_profile.h; sourceTree = SOURCE_ROOT; };
@@ -196,6 +208,7 @@
 		8CDA9285FD41E3077587483A = {isa = PBXFileReference; lastKnownFileType = text; name = "OriginalBrief.md"; path = "Documentation/OriginalBrief.md"; sourceTree = SOURCE_ROOT; };
 		CF05053E159299B83ACD7B00 = {isa = PBXFileReference; lastKnownFileType = text; name = "Performance-2026-08-30.md"; path = "Documentation/Performance-2026-08-30.md"; sourceTree = SOURCE_ROOT; };
 		AE69E04E0886E123C2C4E3F8 = {isa = PBXFileReference; lastKnownFileType = text; name = "Performance-2026-10-10.md"; path = "Documentation/Performance-2026-10-10.md"; sourceTree = SOURCE_ROOT; };
+		753BF1DD6086E5A1E48CFDAA = {isa = PBXFileReference; lastKnownFileType = text; name = "Performance-2026-12-21.md"; path = "Documentation/Performance-2026-12-21.md"; sourceTree = SOURCE_ROOT; };
 		C3F2E6B328AE26E1B7CBE310 = {isa = PBXFileReference; lastKnownFileType = text; name = "Ports.md"; path = "Documentation/Ports.md"; sourceTree = SOURCE_ROOT; };
 		CDF44F4B71C71946F9343A35 = {isa = PBXFileReference; lastKnownFileType = text; name = "Product-Audit-and-Redesign-2026-09-26.md"; path = "Documentation/Product-Audit-and-Redesign-2026-09-26.md"; sourceTree = SOURCE_ROOT; };
 		B348D2F3794A333F06CCCDA3 = {isa = PBXFileReference; lastKnownFileType = text; name = "Protocol.md"; path = "Documentation/Protocol.md"; sourceTree = SOURCE_ROOT; };
@@ -210,8 +223,10 @@
 		AB3E4A7CE5B83C3DEDDC341E = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "ddc_native_test.c"; path = "Tests/Support/ddc_native_test.c"; sourceTree = SOURCE_ROOT; };
 		8E8B6084D129FE3519110A7C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "debug_permissions_test.swift"; path = "Tests/Support/debug_permissions_test.swift"; sourceTree = SOURCE_ROOT; };
 		CE41F210AE5F724F4205BB75 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "diagnostic_report_test.swift"; path = "Tests/Support/diagnostic_report_test.swift"; sourceTree = SOURCE_ROOT; };
+		11336FE8C043150D73B8F677 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "display_mirror_test.c"; path = "Tests/Support/display_mirror_test.c"; sourceTree = SOURCE_ROOT; };
 		E0D84F564436C95D91994CDE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "display_tint_test.swift"; path = "Tests/Support/display_tint_test.swift"; sourceTree = SOURCE_ROOT; };
 		184DED0D71603D17A3A489F3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "driver_idle_test.c"; path = "Tests/Support/driver_idle_test.c"; sourceTree = SOURCE_ROOT; };
+		ED4D9C8ECBECAD2117383F38 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "gpu_test.c"; path = "Tests/Support/gpu_test.c"; sourceTree = SOURCE_ROOT; };
 		44685A03681CFA13FC03BD72 = {isa = PBXFileReference; lastKnownFileType = text; name = "native_coverage.py"; path = "Tests/Support/native_coverage.py"; sourceTree = SOURCE_ROOT; };
 		023EA7B4A03F34571AA15F61 = {isa = PBXFileReference; lastKnownFileType = text; name = "oizyscore.py"; path = "Tests/Support/oizyscore.py"; sourceTree = SOURCE_ROOT; };
 		320EC1CA2CCE79B2D6C43B54 = {isa = PBXFileReference; lastKnownFileType = text; name = "reference.py"; path = "Tests/Support/reference.py"; sourceTree = SOURCE_ROOT; };
@@ -236,9 +251,11 @@
 		4921F74DE582B01B712B5121 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_debug_permissions.py"; path = "Tests/test_debug_permissions.py"; sourceTree = SOURCE_ROOT; };
 		1946E91367E67FD756B332BA = {isa = PBXFileReference; lastKnownFileType = text; name = "test_debug_session.py"; path = "Tests/test_debug_session.py"; sourceTree = SOURCE_ROOT; };
 		8E18B1FC222940D8CD949F98 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_diagnostic_report.py"; path = "Tests/test_diagnostic_report.py"; sourceTree = SOURCE_ROOT; };
+		A09A50488930AF6790233F56 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_display_mirror.py"; path = "Tests/test_display_mirror.py"; sourceTree = SOURCE_ROOT; };
 		447BF23C5E0CB39E7EFA0A88 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_driver_idle.py"; path = "Tests/test_driver_idle.py"; sourceTree = SOURCE_ROOT; };
 		6162FAEDF49874AFB8D1709C = {isa = PBXFileReference; lastKnownFileType = text; name = "test_fixture.py"; path = "Tests/test_fixture.py"; sourceTree = SOURCE_ROOT; };
 		ECA0DC486912A78EDFB710A3 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_fixture_runtime.py"; path = "Tests/test_fixture_runtime.py"; sourceTree = SOURCE_ROOT; };
+		7E0740498F0E369D5B19B1C5 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_gpu_encoder.py"; path = "Tests/test_gpu_encoder.py"; sourceTree = SOURCE_ROOT; };
 		C13C969669C0AB53B91C5A42 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_head_gain.py"; path = "Tests/test_head_gain.py"; sourceTree = SOURCE_ROOT; };
 		45ADBBEB11F7B7F0876B4A57 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_log.py"; path = "Tests/test_log.py"; sourceTree = SOURCE_ROOT; };
 		76914F8BD3D0C35EBCDCD136 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_profiler.py"; path = "Tests/test_profiler.py"; sourceTree = SOURCE_ROOT; };
@@ -297,6 +314,8 @@
 		A3F3E1021F96963433BFA361 /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
 		68DCEA15427C44547CD3DD3F /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
 		133E45B6B4E8778A6A1357F7 /* IOUSBHost.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOUSBHost.framework; path = System/Library/Frameworks/IOUSBHost.framework; sourceTree = SDKROOT; };
+		858F69A6FBEA17974E952046 /* IOSurface.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOSurface.framework; path = System/Library/Frameworks/IOSurface.framework; sourceTree = SDKROOT; };
+		F37BB2FDC07B4D78FD72DD28 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		1611D29C69F038A379A6256B /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		508FCEC1FFB54BE8DE65E6C0 /* ScreenCaptureKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ScreenCaptureKit.framework; path = System/Library/Frameworks/ScreenCaptureKit.framework; sourceTree = SDKROOT; };
 		A97F0B1BA1D23D3882C9D6D0 /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
@@ -316,6 +335,8 @@
 				CD4EC709DB5686D7AA3442AD /* CoreVideo */,
 				03155F9FEDE50209E6063BCA /* IOKit */,
 				674F6CD69A8BE31E14F19C99 /* IOUSBHost */,
+				0A32CE2BE0D6023D547667D1 /* IOSurface */,
+				F748EA4BA13B6C5A258EA4B4 /* Metal */,
 				059233F9738D70C186BC0FD0 /* Security */,
 				A9154007EEA9095298E078A8 /* ScreenCaptureKit */,
 				3665E4520DE4A926D94D6F93 /* ImageIO */,
@@ -335,6 +356,8 @@
 				E2CFBD53D06CB0AF9F8C68F0 /* CoreVideo */,
 				A9EFB3805F6EEA56B4DAF016 /* IOKit */,
 				919AE2A95B0C5D644C0B0A4C /* IOUSBHost */,
+				928020D046A78243EF8A5C42 /* IOSurface */,
+				4D5D4268D0DD2CAA2F929BC0 /* Metal */,
 				8C44EB2C7E51A858EA28C08E /* Security */,
 				5FF9241A4929305E790423D6 /* ScreenCaptureKit */,
 				64E196210333828D5E4066B1 /* ImageIO */,
@@ -354,6 +377,8 @@
 				597E7A89B68EA17A3430D708 /* CoreVideo */,
 				6F88414CF130858C59AA217D /* IOKit */,
 				54411BBD899E95D21527F1E4 /* IOUSBHost */,
+				687440D9C01F534EFB19B919 /* IOSurface */,
+				E186483B342FB91EA0A1C4ED /* Metal */,
 				0C25C2CF02C6CA02EDB3102D /* Security */,
 				56BC197363A3A409EF57A8DC /* ScreenCaptureKit */,
 				03E516F4261AD33BFB2D4940 /* ImageIO */,
@@ -373,6 +398,8 @@
 				28C30B170DC24869DCDB9751 /* CoreVideo */,
 				FAD65D7B705FAF8F1FF08123 /* IOKit */,
 				83269B47315DC0575272A7DA /* IOUSBHost */,
+				3D75016B494C4A53495AC33A /* IOSurface */,
+				D89DD4642FA0801CF77B160E /* Metal */,
 				C28D789674D27139E6508E00 /* Security */,
 				5AEC08A05F7B01E7BFFCD959 /* ScreenCaptureKit */,
 				FD5B9E39F967CF8FB2E2A6E1 /* ImageIO */,
@@ -412,6 +439,7 @@
 				E7F946B3826CDD418864299C /* include */,
 				0EEB566E0BCDC6A7067DF4BD /* Capture.swift */,
 				DE1672BC58629EB9C49013C0 /* ConfigStore.swift */,
+				F5361EE42E8D51F4055431E0 /* GpuEncoder.swift */,
 				2D523F3D48DA3B99FC5AE500 /* OizysLifecycle.swift */,
 				28A8EB7B7AA353DF636743BA /* VirtualDisplay.swift */,
 				458C2E28700DA1184E0BDAC2 /* bench.c */,
@@ -450,6 +478,7 @@
 				A2D30429742EC733B060EF94 /* oizys_display.h */,
 				A5CF28589715AB82973C2DE8 /* oizys_dl3.h */,
 				BDB6258FC55086FD38077AF6 /* oizys_encode.h */,
+				320632ED4AEEC867EA4834C3 /* oizys_gpu.h */,
 				874F70ACEEE81C7D3FED7E5A /* oizys_platform.h */,
 				C192731C2B7671C470B3A8F8 /* oizys_ports.h */,
 				468FB9C93F3C92781367C06B /* oizys_profile.h */,
@@ -514,6 +543,7 @@
 				8CDA9285FD41E3077587483A /* OriginalBrief.md */,
 				CF05053E159299B83ACD7B00 /* Performance-2026-08-30.md */,
 				AE69E04E0886E123C2C4E3F8 /* Performance-2026-10-10.md */,
+				753BF1DD6086E5A1E48CFDAA /* Performance-2026-12-21.md */,
 				C3F2E6B328AE26E1B7CBE310 /* Ports.md */,
 				CDF44F4B71C71946F9343A35 /* Product-Audit-and-Redesign-2026-09-26.md */,
 				B348D2F3794A333F06CCCDA3 /* Protocol.md */,
@@ -528,8 +558,10 @@
 				AB3E4A7CE5B83C3DEDDC341E /* ddc_native_test.c */,
 				8E8B6084D129FE3519110A7C /* debug_permissions_test.swift */,
 				CE41F210AE5F724F4205BB75 /* diagnostic_report_test.swift */,
+				11336FE8C043150D73B8F677 /* display_mirror_test.c */,
 				E0D84F564436C95D91994CDE /* display_tint_test.swift */,
 				184DED0D71603D17A3A489F3 /* driver_idle_test.c */,
+				ED4D9C8ECBECAD2117383F38 /* gpu_test.c */,
 				44685A03681CFA13FC03BD72 /* native_coverage.py */,
 				023EA7B4A03F34571AA15F61 /* oizyscore.py */,
 				320EC1CA2CCE79B2D6C43B54 /* reference.py */,
@@ -554,9 +586,11 @@
 				4921F74DE582B01B712B5121 /* test_debug_permissions.py */,
 				1946E91367E67FD756B332BA /* test_debug_session.py */,
 				8E18B1FC222940D8CD949F98 /* test_diagnostic_report.py */,
+				A09A50488930AF6790233F56 /* test_display_mirror.py */,
 				447BF23C5E0CB39E7EFA0A88 /* test_driver_idle.py */,
 				6162FAEDF49874AFB8D1709C /* test_fixture.py */,
 				ECA0DC486912A78EDFB710A3 /* test_fixture_runtime.py */,
+				7E0740498F0E369D5B19B1C5 /* test_gpu_encoder.py */,
 				C13C969669C0AB53B91C5A42 /* test_head_gain.py */,
 				45ADBBEB11F7B7F0876B4A57 /* test_log.py */,
 				76914F8BD3D0C35EBCDCD136 /* test_profiler.py */,
@@ -629,6 +663,8 @@
 				A3F3E1021F96963433BFA361 /* CoreVideo.framework */,
 				68DCEA15427C44547CD3DD3F /* IOKit.framework */,
 				133E45B6B4E8778A6A1357F7 /* IOUSBHost.framework */,
+				858F69A6FBEA17974E952046 /* IOSurface.framework */,
+				F37BB2FDC07B4D78FD72DD28 /* Metal.framework */,
 				1611D29C69F038A379A6256B /* Security.framework */,
 				508FCEC1FFB54BE8DE65E6C0 /* ScreenCaptureKit.framework */,
 				A97F0B1BA1D23D3882C9D6D0 /* ImageIO.framework */,
@@ -758,6 +794,7 @@
 			files = (
 				0D9C3939943FB277F3DBF00D /* Capture.swift */,
 				58C4C896F87DA4741763AC5A /* ConfigStore.swift */,
+				3490B4578D4D3B6F6EFC7390 /* GpuEncoder.swift */,
 				326FE7DE0BCBCED53738EE4F /* OizysLifecycle.swift */,
 				012A7339043C5873D643D87D /* VirtualDisplay.swift */,
 				E499DB1DF7B0EFF40D266039 /* bench.c */,
@@ -790,6 +827,7 @@
 				5EAB7C7200A4A36E79F0BD4B /* tui.c */,
 				D5A83486A57253F7F74C7383 /* Capture.swift */,
 				39BF92B23AA03B51EB79FB7B /* ConfigStore.swift */,
+				92A20BF911E2421AB9703D34 /* GpuEncoder.swift */,
 				D7003A3070DFFAB95CE14744 /* OizysLifecycle.swift */,
 				100A6C539A6B479B793574F4 /* VirtualDisplay.swift */,
 				9AABA441294486640DED0716 /* bench.c */,

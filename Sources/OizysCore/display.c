@@ -25,21 +25,27 @@ static uint32_t online_displays(uint32_t *ids, uint32_t capacity) {
     return count;
 }
 
-/*
- * A head is in a mirror set two different ways and only one of them is visible from the
- * head itself. CGDisplayMirrorsDisplay(head) names the master when the head is the copy;
- * when the head is the master — which is what Sidecar produced, the iPad joining onto our
- * head — the head reports nothing and the other display has to be found by asking every
- * display who it mirrors.
- */
-static int head_in_mirror_set(uint32_t head) {
+static int dock_display(uint32_t id) {
+    if (!id || CGDisplayVendorNumber(id) != 0x4d56) return 0;
+    uint32_t serial = CGDisplaySerialNumber(id);
+    return serial == 0x4d560001 || serial == 0x4d560002;
+}
+
+/* A physical projector can deliberately mirror a dock desktop. Leave it attached.
+ * Only unwind the virtual copies that macOS can create during dock or Sidecar setup. */
+static int virtual_copy_of(uint32_t id, uint32_t head) {
+    return id != head && CGDisplayMirrorsDisplay(id) == head &&
+           (oizys_display_is_sidecar(id) || dock_display(id));
+}
+
+static int head_needs_unmirror(uint32_t head) {
     if (CGDisplayMirrorsDisplay(head) != kCGNullDirectDisplay) {
         return 1;
     }
     uint32_t ids[16];
     uint32_t count = online_displays(ids, 16);
     for (uint32_t i = 0; i < count; i++) {
-        if (ids[i] != head && CGDisplayMirrorsDisplay(ids[i]) == head) {
+        if (virtual_copy_of(ids[i], head)) {
             return 1;
         }
     }
@@ -53,7 +59,7 @@ static void detach_mirror_set(CGDisplayConfigRef config, uint32_t head) {
     uint32_t ids[16];
     uint32_t count = online_displays(ids, 16);
     for (uint32_t i = 0; i < count; i++) {
-        if (ids[i] != head && CGDisplayMirrorsDisplay(ids[i]) == head) {
+        if (virtual_copy_of(ids[i], head)) {
             /* Detach the other display, not ours: asking a master to stop mirroring is a
                no-op, and the set survives with the dock still driving the wrong desktop. */
             CGConfigureDisplayMirrorOfDisplay(config, ids[i], kCGNullDirectDisplay);
@@ -117,13 +123,16 @@ void oizys_displays_snapshot(void) {
     uint32_t count = online_displays(ids, OIZYS_SNAPSHOT_CAP);
     forget_snapshot();
     for (uint32_t i = 0; i < count; i++) {
+        /* The watcher also takes snapshots after startup. Never replay a transient
+           mirror of a dock head that plan_arrange just detached. */
+        if (dock_display(ids[i])) continue;
         CGRect bounds = CGDisplayBounds(ids[i]);
         g_snapshot[g_snapshot_count].id = ids[i];
         g_snapshot[g_snapshot_count].x = (int32_t)bounds.origin.x;
         g_snapshot[g_snapshot_count].y = (int32_t)bounds.origin.y;
         g_snapshot[g_snapshot_count].mode = CGDisplayCopyDisplayMode(ids[i]);
         CGDirectDisplayID master = CGDisplayMirrorsDisplay(ids[i]);
-        g_snapshot[g_snapshot_count].mirror_of = master == kCGNullDirectDisplay ? 0 : master;
+        g_snapshot[g_snapshot_count].mirror_of = dock_display(master) ? 0 : master;
         g_snapshot_count++;
     }
 }
@@ -145,6 +154,9 @@ static int plan_restore(CGDisplayConfigRef config) {
             if (ids[j] != g_snapshot[i].id) {
                 continue;
             }
+            /* A newly connected projector can change the Mac's own mode to a
+               compatible one. Protect both ends, including the mirror source. */
+            if (CGDisplayIsInMirrorSet(ids[j]) && !oizys_display_is_sidecar(ids[j])) break;
             CGRect now = CGDisplayBounds(ids[j]);
             if ((int32_t)now.origin.x != g_snapshot[i].x ||
                 (int32_t)now.origin.y != g_snapshot[i].y) {
@@ -252,7 +264,7 @@ static int heads_are_paired(const uint32_t *ids, int count) {
    what tells a layout the user built from one nobody has arranged yet. */
 static int heads_are_healthy(const uint32_t *ids, int count) {
     for (int i = 0; i < count; i++) {
-        if (head_in_mirror_set(ids[i])) {
+        if (head_needs_unmirror(ids[i])) {
             return 0;
         }
     }

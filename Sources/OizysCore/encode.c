@@ -1,6 +1,6 @@
 #include "oizys_encode.h"
 
-#include <arm_acle.h>
+#include <arm_neon.h>
 
 #include "oizys_profile.h"
 
@@ -35,55 +35,49 @@ OizysStrip oizys_damage_geom(const OizysDamageMap *map, uint32_t col, uint32_t r
     return s;
 }
 
-#define OIZYS_HASH_PRIME 0x9e3779b185ebca87ull
-
-static inline uint64_t rotl64(uint64_t value, unsigned bits) {
-    return (value << bits) | (value >> (64 - bits));
+/* Local change detector only. Use the ARM AES round instructions as a 16-byte
+ * permutation. No keys, session state or wire bytes are involved. Four independent
+ * chains let the CPU read the next cache line while the previous one mixes. */
+static inline uint8x16_t mix_pixels(uint8x16_t state, uint8x16_t pixels) {
+    return vaesmcq_u8(vaeseq_u8(state, pixels));
 }
 
-/*
- * Strip fingerprint, two CRC32 lanes.
- *
- * The CRC32 instruction retires one 8-byte word per cycle, against three dependent
- * operations for the multiply-and-rotate this replaced: 1.66 ms per 1080p surface became
- * 0.84 ms, which is memory bandwidth rather than arithmetic.
- *
- * Both lanes see every word. The obvious arrangement -- one lane taking even words and the
- * other odd -- is twice as fast again, and wrong: a change confined to one lane's bytes
- * leaves the other lane untouched, so the collision probability is a single lane's 2^-32
- * rather than 2^-64. Measured, a one-bit change moved both lanes 0 times out of 4000 that
- * way. A missed change here is a tile that stays stale until something else disturbs it,
- * which is the failure this driver has already been through once.
- *
- * The second lane rotates its input so the two are not the same linear function of the
- * data; CRC is linear, and without it the lanes would agree about more than they should.
- */
 static uint64_t hash_strip(const uint8_t *bgra, size_t stride, OizysStrip s) {
-    uint32_t low = 0xffffffffu ^ s.col;
-    uint32_t high = 0x12345678u ^ s.row;
-    size_t span = (size_t)s.w * 4;
-    for (uint32_t dy = 0; dy < s.h; dy++) {
-        const uint8_t *row = bgra + (size_t)(s.y + dy) * stride + (size_t)s.x * 4;
-        size_t i = 0;
-        for (; i + 16 <= span; i += 16) {
-            uint64_t first, second;
-            memcpy(&first, row + i, sizeof(first));
-            memcpy(&second, row + i + 8, sizeof(second));
-            low = __crc32d(__crc32d(low, first), second);
-            high = __crc32d(__crc32d(high, rotl64(second, 29)), rotl64(first, 17));
-        }
-        for (; i + 8 <= span; i += 8) {
-            uint64_t word;
-            memcpy(&word, row + i, sizeof(word));
-            low = __crc32d(low, word);
-            high = __crc32d(high, rotl64(word, 17));
-        }
-        for (; i < span; i++) {
-            low = __crc32b(low, row[i]);
-            high = __crc32b(high, row[i]);
+    /* Distinct, non-repeating seeds (hex digits of pi) break symmetry on flat fills. */
+    uint8x16_t a = vreinterpretq_u8_u64((uint64x2_t){0x243f6a8885a308d3ull, 0x13198a2e03707344ull});
+    uint8x16_t b = vreinterpretq_u8_u64((uint64x2_t){0xa4093822299f31d0ull, 0x082efa98ec4e6c89ull});
+    uint8x16_t c = vreinterpretq_u8_u64((uint64x2_t){0x452821e638d01377ull, 0xbe5466cf34e90c6cull});
+    uint8x16_t d = vreinterpretq_u8_u64((uint64x2_t){0xc0ac29b7c97c50ddull, 0x3f84d5b5b5470917ull});
+    for (uint32_t y = 0; y < s.h; ++y) {
+        const uint8_t *row = bgra + (size_t)(s.y + y) * stride + (size_t)s.x * 4;
+        if (s.w == OIZYS_STRIP_W) {
+            for (unsigned i = 0; i < OIZYS_STRIP_W * 4; i += 64) {
+                a = mix_pixels(a, vld1q_u8(row + i));
+                b = mix_pixels(b, vld1q_u8(row + i + 16));
+                c = mix_pixels(c, vld1q_u8(row + i + 32));
+                d = mix_pixels(d, vld1q_u8(row + i + 48));
+            }
+        } else {
+            /* Never include row padding, even on a partial right edge. */
+            size_t bytes = (size_t)s.w * 4, offset = 0;
+            for (; offset + 16 <= bytes; offset += 16) {
+                a = mix_pixels(a, vld1q_u8(row + offset));
+            }
+            if (offset < bytes) {
+                uint8_t tail[16] = {0};
+                memcpy(tail, row + offset, bytes - offset);
+                a = mix_pixels(a, vld1q_u8(tail));
+            }
         }
     }
-    return ((uint64_t)low << 32) | high;
+    /* Fold in order, then diffuse even the last input across the returned 64 bits. */
+    a = mix_pixels(a, vdupq_n_u8(5));
+    a = mix_pixels(a, b);
+    a = mix_pixels(a, c);
+    a = mix_pixels(a, d);
+    a = mix_pixels(a, vdupq_n_u8(6));
+    a = mix_pixels(a, vdupq_n_u8(7));
+    return vgetq_lane_u64(vreinterpretq_u64_u8(a), 0);
 }
 
 int oizys_damage_update(OizysDamageMap *map, const uint8_t *bgra, size_t stride, OizysStrip *out,
@@ -113,6 +107,7 @@ void oizys_rgb_to_ycc(int r, int g, int b, int *y, int *cb, int *cr) {
 }
 
 static void charge_macro_tile(OizysDamageMap *map, uint32_t col, uint32_t row) {
+    map->repeats_left = OIZYS_DAMAGE_REPEATS;
     uint32_t first_col = col - col % OIZYS_MACRO_STRIPS;
     uint32_t first_row = row - row % OIZYS_MACRO_STRIPS;
     for (uint32_t r = first_row; r < first_row + OIZYS_MACRO_STRIPS && r < map->rows; r++) {
@@ -123,6 +118,7 @@ static void charge_macro_tile(OizysDamageMap *map, uint32_t col, uint32_t row) {
 }
 
 int oizys_damage_owed(const OizysDamageMap *map, OizysStrip *out, int max_out) {
+    if (!map->keyframe_owed && !map->repeats_left) return 0;
     int n = 0;
     for (uint32_t row = 0; row < map->rows; row++) {
         for (uint32_t col = 0; col < map->cols; col++) {
@@ -149,9 +145,14 @@ int oizys_damage_owed(const OizysDamageMap *map, OizysStrip *out, int max_out) {
  */
 static int settle_plan(OizysDamageMap *map, OizysStrip *out, int max_out, int *presentations) {
     uint32_t cols = map->cols;
+    map->changed = 0;
     for (uint32_t row = 0; row < map->rows; row++) {
         for (uint32_t col = 0; col < cols; col++) {
-            if (map->pending[row * cols + col] != map->hashes[row * cols + col]) {
+            uint32_t index = row * cols + col;
+            if (map->pending[index] == map->hashes[index]) continue;
+            map->changed++;
+            /* All members of a macro tile are charged together, once per plan. */
+            if (!map->keyframe_owed && map->debt[index] != OIZYS_DAMAGE_REPEATS) {
                 charge_macro_tile(map, col, row);
             }
         }
@@ -207,27 +208,36 @@ static int mark_rect(const OizysDamageMap *map, OizysDirtyRect rect, uint8_t *ma
     return 1;
 }
 
+int oizys_damage_mark(OizysDamageMap *map, const OizysDirtyRect *rects, int rect_count,
+                      uint8_t *mark) {
+    /* A keyframe has no previous fingerprint to carry forward, and an absent rect list is
+       no information at all. Both mean read everything. */
+    int full = map->keyframe_owed || !rects || rect_count <= 0;
+    memset(mark, 0, OIZYS_MAX_STRIPS);
+    for (int i = 0; !full && i < rect_count; i++) {
+        full = !mark_rect(map, rects[i], mark);
+    }
+    if (full) {
+        memset(mark, 1, OIZYS_MAX_STRIPS);
+    } else {
+        /* This frame's share of the verification sweep. See OIZYS_DAMAGE_SWEEP. */
+        for (uint32_t row = map->sweep % OIZYS_DAMAGE_SWEEP; row < map->rows;
+             row += OIZYS_DAMAGE_SWEEP) {
+            memset(&mark[row * map->cols], 1, map->cols);
+        }
+    }
+    map->sweep++;
+    return full;
+}
+
 int oizys_damage_plan_dirty(OizysDamageMap *map, const uint8_t *bgra, size_t stride,
                             const OizysDirtyRect *rects, int rect_count, OizysStrip *out,
                             int max_out, int *presentations) {
-    /* A keyframe has no previous fingerprint to carry forward, and an absent rect list is
-       no information at all. Both mean read everything. */
-    if (map->keyframe_owed || !rects || rect_count <= 0) {
+    uint8_t mark[OIZYS_MAX_STRIPS];
+    if (oizys_damage_mark(map, rects, rect_count, mark)) {
+        map->sweep--; /* the full pass counts itself */
         return oizys_damage_plan(map, bgra, stride, out, max_out, presentations);
     }
-    uint8_t mark[OIZYS_MAX_STRIPS];
-    memset(mark, 0, sizeof(mark));
-    for (int i = 0; i < rect_count; i++) {
-        if (!mark_rect(map, rects[i], mark)) {
-            return oizys_damage_plan(map, bgra, stride, out, max_out, presentations);
-        }
-    }
-    /* This frame's share of the verification sweep. See OIZYS_DAMAGE_SWEEP. */
-    for (uint32_t row = map->sweep % OIZYS_DAMAGE_SWEEP; row < map->rows;
-         row += OIZYS_DAMAGE_SWEEP) {
-        memset(&mark[row * map->cols], 1, map->cols);
-    }
-    map->sweep++;
 
     OIZYS_PROFILE_BEGIN(plan, OIZYS_ZONE_DAMAGE_PLAN);
     OIZYS_PROFILE_BEGIN(hash, OIZYS_ZONE_DAMAGE_HASH);
@@ -251,7 +261,9 @@ void oizys_damage_presented(OizysDamageMap *map) {
     if (map->keyframe_owed) {
         memset(map->debt, 0, sizeof(map->debt));
         map->keyframe_owed = 0;
-    } else {
+        map->repeats_left = 0;
+    } else if (map->repeats_left) {
+        map->repeats_left--;
         for (uint32_t index = 0; index < map->rows * map->cols; index++) {
             if (map->debt[index]) {
                 map->debt[index]--;

@@ -84,7 +84,7 @@ enum PreviewRender {
             fputs("Interface check: sidebar cannot receive keyboard focus\n", stderr)
             return 1
         }
-        for heading in ["USB PORTS", "MATCH THE MONITORS", "DISPLAY ARRANGEMENT", "ATTACHED DISPLAYS", "DOCK DISPLAYS"] {
+        for heading in ["USB PORTS", "CAPTURE RATE", "MATCH THE MONITORS", "DISPLAY ARRANGEMENT", "ATTACHED DISPLAYS", "DOCK DISPLAYS"] {
             let up = "\u{F700}"
             let arrow = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                         timestamp: ProcessInfo.processInfo.systemUptime,
@@ -98,7 +98,15 @@ enum PreviewRender {
                 return 1
             }
         }
+        let production = OizysModel.preview()
+        production.controlDriver = { _ in }
+        let paused = OizysModel.preview()
+        paused.controlDriver = { _ in }
+        paused.stop()
         for (model, action, sliders) in [(OizysModel.preview(), "Stop", 2),
+                                        (production, "Pause", 2),
+                                        (paused, "Resume", 0),
+                                        (OizysModel.preview(dockCount: 0), "Displays…", 0),
                                         (OizysModel.preview(recordingGranted: false), "Grant access…", 0),
                                         (OizysModel.preview(recordingGranted: false, dockCount: 0), "Grant access…", 0),
                                         (OizysModel.preview(phase: .recovering), "Retry connection", 0)] {
@@ -127,6 +135,7 @@ enum PreviewRender {
             return 1
         }
         let model = OizysModel.preview()
+        model.controlDriver = { _ in }
         let blocked = OizysModel.preview(recordingGranted: false)
         let recovering = OizysModel.preview(phase: .recovering)
         var failures = 0
@@ -138,6 +147,8 @@ enum PreviewRender {
 
         failures += write(MenuPopover(model: model, openWindow: {}, quit: {})
             .frame(width: 330), to: folder.appendingPathComponent("popover.png"))
+        failures += write(MenuPopover(model: OizysModel.preview(dockCount: 0), openWindow: {}, quit: {})
+            .frame(width: 330), to: folder.appendingPathComponent("popover-undocked.png"))
         failures += write(MenuPopover(model: blocked, openWindow: {}, quit: {})
             .frame(width: 330), to: folder.appendingPathComponent("popover-permission.png"))
         failures += write(MenuPopover(model: recovering, openWindow: {}, quit: {})

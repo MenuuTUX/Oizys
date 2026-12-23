@@ -49,24 +49,55 @@ correct keyframe and then stopped polling lost it immediately.
 
 A 1920×1080 surface is divided into 64×16 strips, 2040 of them. Each frame:
 
-1. **Fingerprint.** Every strip is hashed with two CRC32 lanes. Both lanes see every word;
-   splitting them across alternate words is twice as fast and wrong, because a change
-   confined to one lane's bytes leaves the other untouched and drops the collision
-   probability from 2⁻⁶⁴ to 2⁻³².
+1. **Fingerprint.** Read the strips covered by the compositor's rectangles and the
+   verification sweep. Four independent chains use ARM AES instructions to mix 16 bytes
+   at a time. Fold them in order into a 64-bit local fingerprint. It never leaves the
+   driver and has no role in dock authentication.
 2. **Charge.** A strip whose fingerprint moved charges its whole 4×4 macro tile, because
    the dock rotates its backing store over macro tiles.
-3. **Encode.** Owed strips are encoded, in parallel over the cores when there are enough of
-   them to be worth the dispatch. Below that threshold the serial path is faster.
+3. **Encode.** Reuse cached bodies for unchanged strips. Only the number of strips that
+   need encoding determines whether the driver splits the work across cores. A change
+   to colour settings invalidates every body for that head.
 4. **Present.** Each strip rides three consecutive frames, one per dock buffer plus a frame
    of margin, so every buffer receives it before the debt clears.
 
-`encode.c` holds the ledger, `wht.c` the codec.
+`encode.c` holds the ledger, `wht.c` the codec. Each head has its own strip cache.
+In the C encoder the two heads share a growable USB buffer because a single queue submits
+frames and each write finishes before the next one starts. On the GPU path each head has its own
+buffer. Its write is left running while the other head encodes, and is collected before that
+head's buffer is touched again.
+
+### On the GPU
+
+The four steps above normally run as Metal compute passes over the captured IOSurface, in
+`Sources/OizysPlatform/GpuEncoder.swift`. The CPU marks which strips to look at, submits one
+command buffer, and hands the finished records to USB from the same shared memory.
+
+- `encode_block` runs one thread per 8x8 block. It fingerprints the pixels and writes the
+  block's entropy-coded bits.
+- `encode_strip` runs one thread per strip. It compares the fingerprint and splices the
+  blocks into the strip's cached body.
+- `plan_row`, `plan_frame`, `frame_row` and `copy_strip` charge macro tiles and lay the
+  records out at their final offsets.
+
+The GPU spends most of a paced workload at a low clock, so the shape of these passes matters
+more than a flat-out benchmark suggests. An earlier version used one threadgroup per strip
+with 7 KB of threadgroup memory. It looked fast in a loop, took about 15 ms a frame live, and
+halved the frame rate. Time any change with frames paced as the driver paces them.
+
+`encode.c` and `wht.c` still define the format. They take over when there is no Metal device,
+a strip does not fit its slot, or a command buffer misses 250 ms. That limit is well inside
+the second of silence after which the dock drops HDMI. The switch lasts for the session and
+starts with a full repaint, because the two encoders do not share a cache.
+`Tests/test_gpu_encoder.py` compares their output byte for byte.
 
 ## Codec
 
-Each 64×16 strip is sixteen 8×8 blocks in three planes. A block goes through a three-level
-unscaled integer Haar pyramid, is quantised into scan order, and is coded as unary category
-prefixes with magnitude bits and a sign.
+Each 64×16 strip is sixteen 8×8 blocks in three planes. A constant plane only needs its
+DC coefficient. For other planes, a three-level integer Haar pyramid feeds a vector
+quantiser that reads contiguous coefficients and finds the last significant AC position.
+The writer visits those coefficients in wire order and looks up the category prefix,
+magnitude bits and sign for each AC symbol.
 
 Two rules in there are easy to get wrong and produce a picture that looks almost right.
 The luma plane's codebook stops one category below chroma: at the maximum category the
@@ -81,11 +112,12 @@ statement of the format.
 
 ## Display
 
-`VirtualDisplay.swift` wraps `CGVirtualDisplay`. `display.c` coordinates the virtual heads, and also seats the two heads side by side above the
-main display and breaks any mirror set macOS folded them into. Both are necessary: macOS
-appends new displays to the end of one row, and with Sidecar active it mirrored a head to
-an iPad, so the dock drove the iPad's framebuffer at the iPad's aspect ratio. A pair the
-user has already arranged as a contiguous block is left alone.
+`VirtualDisplay.swift` wraps `CGVirtualDisplay`. `display.c` seats the virtual heads side by
+side above the main display unless the user already arranged them together. Each dock
+head needs its own framebuffer. The driver separates a head that became a mirror and
+detaches accidental Sidecar or dock copies of that head. A native projector can keep
+mirroring a dock desktop. Snapshot recovery skips active native mirror pairs so macOS
+can choose a compatible mode for the projector and the Mac.
 
 Every write to the desktop layout goes through one `CGBeginDisplayConfiguration` /
 `CGCompleteDisplayConfiguration` pair, because each commit is a mode set: the desk blanks,
@@ -103,12 +135,15 @@ block that runs waits out any deadline that moved while it was waiting, which ma
 topology change cost one blank however many callbacks announced it.
 
 `Capture.swift` binds the ScreenCaptureKit streams and the refresh clock. ScreenCaptureKit
-delivers frames only on change and stops entirely on a still desktop, so the clock carries
+can stop delivering frames on a still desktop, so the clock carries
 both the control session's cadence and any transmission debt a strip still owes. It also
 carries the repaint: a setting that changes how a frame is encoded rather than what is in it
 would otherwise not reach the panel until something moved on it, so the last captured frame
-is presented again.
-
+is presented again. Each stream adjusts its own frame interval. Only new pixel content
+updates the activity clock after a successful submission. Repeated frames, keepalives
+and settings repaints leave it alone. Large motion starts at 15% of strips changing,
+ends below 10% or after one second without changes, and uses the sustained rate after
+eight seconds. Each stream allows only one configuration update in flight.
 
 Capture ingestion and encoding use separate serial queues. Ingestion retains at most one
 pending complete frame per head; a newer frame replaces it while encoding is busy. Idle,
@@ -120,7 +155,8 @@ debt only after two capture periods without a fresh presentation.
 
 Each sample buffer carries `SCStreamFrameInfo.dirtyRects`, the compositor's own account of
 what moved. Swift copies it into `OizysDirtyRect` values and hands it to C with the frame;
-`oizys_damage_plan_dirty` then fingerprints only the strips those rectangles cover and
+`oizys_damage_mark` marks the strips those rectangles cover, and either encoder then
+fingerprints only those and
 carries every other strip's previous fingerprint forward unchanged.
 
 Before this, every frame re-read all 8 MB of the surface to find out which 64×16 strips had
@@ -169,9 +205,9 @@ This first recovery implementation recreates virtual displays when its worker re
 applications may move windows during that gap. Preserving virtual-display identity and
 window placement across worker replacement remains work for the persistent display host.
 The menu-bar user interface and the Apple-framework adapters are Swift; protocol,
-encoding, transport and process supervision are C. The Swift layer never touches a pixel:
-it forwards the sample buffer and the compositor's dirty rectangles into C and stops
-there. The encoder uses ARM CRC instructions
+encoding, transport and process supervision are C. The Swift layer never touches a pixel on the CPU:
+it forwards the sample buffer and the compositor's dirty rectangles into C, and binds the
+Metal passes C asks for. The C encoder uses ARM CRC instructions
 and NEON intrinsics where measured.
 
 

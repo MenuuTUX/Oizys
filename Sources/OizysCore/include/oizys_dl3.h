@@ -1,5 +1,6 @@
 #pragma once
 
+#include <IOSurface/IOSurfaceRef.h>
 #include "oizys_encode.h"
 #include "oizys_usb.h"
 
@@ -134,6 +135,10 @@ int oizys_driver_present_solid(OizysDriver *driver, uint8_t head, uint8_t red, u
 int oizys_driver_present_bgra_dirty(OizysDriver *driver, uint8_t head, const uint8_t *bgra,
                                     size_t stride, uint32_t width, uint32_t height,
                                     const OizysDirtyRect *rects, int rect_count);
+/* The same frame, encoded by the GPU straight from the capture surface. Returns 1 when there
+ * is no GPU encoder (or it just failed) and the caller should present the pixels instead. */
+int oizys_driver_present_surface(OizysDriver *driver, uint8_t head, IOSurfaceRef surface,
+                                 const OizysDirtyRect *rects, int rect_count);
 int oizys_driver_present_bgra_mosaic(OizysDriver *driver, uint8_t head, const uint8_t *bgra,
                                      size_t stride, uint32_t width, uint32_t height);
 /* Pay off any outstanding strip retransmissions from the cached strip bodies.
@@ -152,8 +157,8 @@ int oizys_driver_head_needs_recode(const OizysDriver *driver, uint8_t head);
 /* Seconds since anything on this head last changed, 0 before the first frame. */
 int oizys_driver_head_idle_seconds(const OizysDriver *driver, uint8_t head);
 
-/* The capture rate this session should be asking for now: capture.fps normally, and
- * power.idle_fps once every active head has been still for power.idle_after_s. */
+/* Each capture stream follows its own activity. The session target is the fastest one. */
+int oizys_driver_head_capture_fps(const OizysDriver *driver, uint8_t head);
 int oizys_driver_capture_fps_target(const OizysDriver *driver);
 /* Run the control session's own clocks: a 13 ms status poll and a 3 s heartbeat. These
  * are independent of whether any pixels moved. Call it often; it rate-limits itself. */
@@ -195,6 +200,8 @@ int oizys_video_warmth(void);
  * alive and unchanged while frames are being encoded. */
 void oizys_video_set_channel_lut(const uint8_t (*tables)[256]);
 int oizys_video_has_channel_lut(void);
+/* The composed brightness, contrast, warmth and calibration tables, or NULL at unity. */
+const uint8_t (*oizys_video_active_lut(void))[256];
 int oizys_video_gain(void);
 
 size_t oizys_video_colour_strip_bgra(uint8_t *out, size_t cap, uint16_t x, uint16_t y,

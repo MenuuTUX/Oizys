@@ -37,7 +37,8 @@ private final class ProductionController: NSObject, NSApplicationDelegate {
     private func dockPresent() -> Bool { OizysLifecycle.dockCount() == 1 }
 
     private var eligible: Bool {
-        guard !quitting, !sleeping, !displaysAsleep, sessionActive, !OizysLifecycle.developmentActive, dockPresent(),
+        guard !quitting, !menu.paused, !sleeping, !displaysAsleep, sessionActive,
+              !OizysLifecycle.developmentActive, dockPresent(),
               let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
         return session[kCGSessionOnConsoleKey as String] as? Bool == true
             && session[kCGSessionLoginDoneKey as String] as? Bool == true
@@ -89,7 +90,11 @@ private final class ProductionController: NSObject, NSApplicationDelegate {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             source.setEventHandler { NSApp.terminate(nil) }; source.resume(); signals.append(source)
         }
-        menu.install(quit: { NSApp.terminate(nil) })
+        menu.install(quit: { NSApp.terminate(nil) }) { [weak self] action in
+            guard let self else { return }
+            if action == .restart { self.stopWorker() }
+            self.reconcile()
+        }
         if !CGPreflightScreenCaptureAccess() {
             // A visible setup window gives first-run installs the same guided handoff as other
             // capture apps: explain the one required permission and put its button beside the

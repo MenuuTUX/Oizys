@@ -74,17 +74,11 @@ static const Field FIELDS[] = {
     F("head.right.keepalive_s", FIELD_INT, head_keepalive_s[1], "0", 0, 600),
     F("head.left.standby_min", FIELD_INT, head_standby_min[0], "0", 0, 240),
     F("head.right.standby_min", FIELD_INT, head_standby_min[1], "0", 0, 240),
-    /* Capture, encode and USB all scale with frame rate, so the cheapest thing an idle
-     * desktop can do is ask for fewer frames. Nothing is lost: a still desktop has nothing
-     * to send either way, and the first change restores the full rate. */
+    /* Each head follows its own activity, capped by capture.fps. */
     F("power.saving", FIELD_BOOL, power_saving, "true", 0, 1),
-    /* Content-aware rate: while only a small part of the screen is changing (typing, a
-     * streaming terminal, a spinner) 30 looks the same as 60 and costs half. Large motion
-     * keeps capture.fps. A value at or above capture.fps turns this off. */
+    /* Typing, menus and small updates. */
     F("power.light_fps", FIELD_INT, power_light_fps, "30", 1, 240),
-    /* Sustained large motion, i.e. video: after 8 s of it, a 60 fps source looks the same at
-     * 30 and costs half. A scroll or drag is over long before that. At or above capture.fps
-     * this is off. */
+    /* Sustained large motion, such as video, after eight seconds. */
     F("power.video_fps", FIELD_INT, power_video_fps, "30", 1, 240),
     F("power.idle_fps", FIELD_INT, power_idle_fps, "10", 1, 240),
     F("power.idle_after_s", FIELD_INT, power_idle_after_s, "20", 1, 600),
@@ -105,7 +99,9 @@ static const Field FIELDS[] = {
     /* Load-bearing. Polling the dock harder than this reads back as a false disconnect. */
     F("control.poll_ms", FIELD_INT, control_poll_ms, "13", 8, 50),
     F("control.heartbeat_s", FIELD_INT, control_heartbeat_s, "3", 1, 10),
-    F("refresh_clock_hz", FIELD_INT, refresh_clock_hz, "100", 20, 1000),
+    /* Every tick wakes the CPU. A poll is due 13 ms after the last, so a 100 Hz clock sent one
+     * every second tick: the dock has always seen about 50 a second, and 50 Hz keeps that. */
+    F("refresh_clock_hz", FIELD_INT, refresh_clock_hz, "50", 20, 1000),
     F("codec.ceiling.sync", FIELD_INT, codec_ceiling_sync, "7", 1, 15),
     F("codec.ceiling.dc", FIELD_INT, codec_ceiling_dc, "10", 1, 15),
     F("codec.ceiling.chroma_ac", FIELD_INT, codec_ceiling_chroma_ac, "10", 1, 15),

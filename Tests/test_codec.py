@@ -72,6 +72,18 @@ def test_scan_tables_agree_with_the_library():
         assert core.lib.oizys_inverse_scan(scan) == expected, f"inverse scan wrong at {scan}"
 
 
+@pytest.mark.parametrize("rgb", [(0, 0, 0), (255, 0, 0), (0, 255, 255), (127, 127, 127)])
+def test_uniform_and_detailed_planes_in_one_strip(rgb):
+    # Mix flat blocks, greyscale text (flat chroma), high contrast and single-pixel edges.
+    pixels = np.full((16, 64, 4), (*rgb, 255), dtype=np.uint8)
+    pixels[:, 8:16:2, :3] = 255
+    pixels[::2, 16:32, :3] = (255, 0, 255)
+    pixels[1::2, 16:32, :3] = (0, 255, 0)
+    pixels[15, 63, 0] ^= 255
+    data = pixels.tobytes()
+    assert core.encode_strip(data, 256, 64, 16) == ref.encode_strip(data, 256, 64, 16)
+
+
 @given(st.integers(0, 2), st.integers(0, 63), st.integers(-(1 << 24), 1 << 24))
 @settings(max_examples=2000, deadline=None)
 def test_quantiser_matches_the_model(plane, scan, value):

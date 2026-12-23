@@ -4,6 +4,10 @@ import Foundation
 
 // Keep service and gamma operations out of this command-boundary test.
 enum Health { case live, idle, waiting }
+enum DisplaySettings {
+    static var opened = false
+    static func openDisplaysSettings() { opened = true }
+}
 enum DisplayTint {
     static func apply(_ id: CGDirectDisplayID, brightness: Int, contrast: Int) -> Bool { true }
     static func forgetDisconnected(_ ids: Set<CGDirectDisplayID>) {}
@@ -16,7 +20,7 @@ final class SidecarAuto {
     func settingsChanged() { changes += 1 }
 }
 enum OizysLifecycle {
-    struct SupervisorStatus {
+    struct SupervisorStatus: Equatable {
         enum Phase { case waiting, starting, forwarding, recovering, stopping }
         let version: Int
         let pid: pid_t
@@ -127,6 +131,20 @@ struct AppModelTest {
             precondition(recovering.primaryActionTitle == "Retry connection")
             precondition(leftOnly.health == .waiting && leftOnly.connectionHint.contains("right dock display"))
             precondition(rightOnly.health == .waiting && rightOnly.connectionHint.contains("left dock display"))
+            let dockless = OizysModel.preview(dockCount: 0)
+            precondition(dockless.primaryActionEnabled && dockless.primaryActionTitle == "Displays…")
+            dockless.performPrimaryAction()
+            precondition(DisplaySettings.opened)
+            let configured = OizysModel.preview(headMask: 2, active: "right")
+            precondition(configured.health == .live && configured.summary == "Forwarding to 1 display")
+            var actions: [OizysModel.DriverAction] = []
+            healthy.controlDriver = { actions.append($0) }
+            precondition(healthy.primaryActionTitle == "Pause")
+            healthy.performPrimaryAction()
+            precondition(healthy.paused && healthy.health == .idle && healthy.primaryActionTitle == "Resume")
+            healthy.performPrimaryAction()
+            healthy.restart()
+            precondition(!healthy.paused && actions == [.pause, .resume, .restart])
         default: fatalError("Unknown test mode")
         }
         print("PASS " + mode)

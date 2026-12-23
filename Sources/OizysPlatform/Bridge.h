@@ -3,3 +3,4 @@
 #include "oizys_profile.h"
 #include "oizys_platform.h"
 #include "oizys_capture_frame.h"
+#include "oizys_gpu.h"

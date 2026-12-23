@@ -4,7 +4,7 @@ import IOKit
 
 // Shared by the CLI and GUI; only this user's Oizys applications are controlled.
 enum OizysLifecycle {
-    struct SupervisorStatus: Decodable {
+    struct SupervisorStatus: Decodable, Equatable {
         enum Phase: String, Decodable { case waiting, starting, forwarding, recovering, stopping }
         let version: Int
         let pid: pid_t

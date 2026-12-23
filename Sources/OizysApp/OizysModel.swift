@@ -68,6 +68,10 @@ struct ConnectionEvent: Identifiable {
 final class OizysModel: ObservableObject {
     @Published private(set) var displays: [OizysDisplay] = []
     @Published private(set) var running = false
+    @Published private(set) var paused = false
+    enum DriverAction { case pause, resume, restart }
+    var controlDriver: ((DriverAction) -> Void)?
+    var stopTitle: String { controlDriver == nil ? "Stop" : "Pause" }
     @Published private(set) var supervisorStatus: OizysLifecycle.SupervisorStatus?
     @Published private(set) var loginEnabled = false
     @Published private(set) var dockPresent = false
@@ -92,7 +96,7 @@ final class OizysModel: ObservableObject {
     /// Set only by preview(). Suppresses the refresh that would replace the
     /// representative state with whatever this machine happens to be doing.
     private(set) var isPreview = false
-    private var previewRecordingGranted = true
+    @Published private(set) var screenRecordingGranted = false
 
     private var onlineHeadMask: Int {
         displays.reduce(0) { mask, display in
@@ -100,17 +104,27 @@ final class OizysModel: ObservableObject {
         }
     }
 
+    var configuredHeads: Int {
+        switch setting("heads.active", "left,right") {
+        case "left": return 1
+        case "right": return 2
+        default: return 3
+        }
+    }
+
     var health: Health {
+        if paused { return .idle }
         if !dockPresent { return .waiting }
         if !screenRecordingGranted { return .waiting }
         guard running else { return .idle }
         guard let supervisorStatus, supervisorStatus.phase == .forwarding,
-              supervisorStatus.headMask == 3 else { return .waiting }
-        return onlineHeadMask & 3 == 3 ? .live : .waiting
+              supervisorStatus.headMask == configuredHeads else { return .waiting }
+        return onlineHeadMask & configuredHeads == configuredHeads ? .live : .waiting
     }
 
     var connectionHint: String {
-        if dockCount == 0 { return "Connect the dock with a USB 3 data cable. Try another Mac port if it is not detected." }
+        if paused { return "Resume to use the dock again. For a USB-C or HDMI projector, open macOS Displays." }
+        if dockCount == 0 { return "Connect the Ridge dock with a USB 3 cable. For a USB-C or HDMI projector, use macOS Displays." }
         if dockCount > 1 { return "Disconnect the extra dock. Oizys supports one dock at a time." }
         if !screenRecordingGranted { return "Allow Screen Recording in System Settings to send your desktop to the dock displays." }
         if !running { return "Start the display service to send your desktop to the dock." }
@@ -122,7 +136,11 @@ final class OizysModel: ObservableObject {
         case .stopping: return "The display service is stopping."
         case .forwarding:
             let mask = onlineHeadMask & status.headMask
-            if mask == 3 { return "Both desktops are being sent. Confirm visible output on the monitors separately." }
+            if mask == configuredHeads && status.headMask == configuredHeads {
+                if mask == 3 { return "Both desktops are being sent to the dock." }
+                return mask == 1 ? "Only the left dock display is enabled." : "Only the right dock display is enabled."
+            }
+            if mask == 3 { return "Restart the driver to use your new display selection." }
             if mask == 1 { return "The right dock display is not forwarding. Check its monitor cable, then retry the connection." }
             if mask == 2 { return "The left dock display is not forwarding. Check its monitor cable, then retry the connection." }
             return "The dock displays are not online yet. Retry the connection if they remain unavailable."
@@ -131,19 +149,23 @@ final class OizysModel: ObservableObject {
 
     var primaryActionTitle: String {
         if !screenRecordingGranted { return "Grant access…" }
+        if paused { return "Resume" }
+        if !running && dockCount == 0 { return "Displays…" }
         if !running { return "Start" }
         return !dockPresent || health == .live || supervisorStatus?.phase == .starting
-            || supervisorStatus?.phase == .stopping ? "Stop" : "Retry connection"
+            || supervisorStatus?.phase == .stopping ? stopTitle : "Retry connection"
     }
 
     var primaryActionEnabled: Bool {
-        !serviceBusy && (!screenRecordingGranted || dockPresent || running)
+        !serviceBusy && (dockCount <= 1 || !screenRecordingGranted || running || paused)
     }
 
     func performPrimaryAction() {
         if !screenRecordingGranted { requestScreenRecording() }
+        else if paused { start() }
+        else if !running && dockCount == 0 { DisplaySettings.openDisplaysSettings() }
         else if !running { start() }
-        else if primaryActionTitle == "Stop" { stop() }
+        else if primaryActionTitle == stopTitle { stop() }
         else { restart() }
     }
 
@@ -156,6 +178,7 @@ final class OizysModel: ObservableObject {
         connectionEvents = Array(connectionEvents.prefix(8))
     }
     var summary: String {
+        if paused { return running ? "Pausing dock displays…" : "Dock displays paused" }
         if dockCount == 0 { return "No dock connected" }
         if dockCount > 1 { return "Multiple supported docks connected" }
         if !screenRecordingGranted { return "Screen Recording required" }
@@ -279,11 +302,15 @@ final class OizysModel: ObservableObject {
         guard !isPreview else { return }
         readDisplays()
         applySidecarTint()
-        dockCount = OizysLifecycle.dockCount()
-        dockPresent = dockCount == 1
+        let granted = CGPreflightScreenCaptureAccess()
+        if screenRecordingGranted != granted { screenRecordingGranted = granted }
+        let count = OizysLifecycle.dockCount()
+        if count != dockCount { dockCount = count }
+        if dockPresent != (count == 1) { dockPresent = count == 1 }
         let supervisor = OizysLifecycle.supervisor()
-        running = supervisor != nil
-        supervisorStatus = supervisor.flatMap { OizysLifecycle.supervisorStatus(for: $0) }
+        if running != (supervisor != nil) { running = supervisor != nil }
+        let status = supervisor.flatMap { OizysLifecycle.supervisorStatus(for: $0) }
+        if supervisorStatus != status { supervisorStatus = status }
         recordConnectionState()
     }
 
@@ -315,7 +342,7 @@ final class OizysModel: ObservableObject {
         var ids = [CGDirectDisplayID](repeating: 0, count: 32)
         var count: UInt32 = 0
         guard CGGetOnlineDisplayList(32, &ids, &count) == .success else { displays = []; return }
-        displays = ids.prefix(Int(count)).map { id in
+        let current = ids.prefix(Int(count)).map { id in
             let mode = CGDisplayCopyDisplayMode(id)
             let bounds = CGDisplayBounds(id)
             let serial = CGDisplaySerialNumber(id)
@@ -332,6 +359,8 @@ final class OizysModel: ObservableObject {
                                 mirrored: CGDisplayIsInMirrorSet(id) != 0,
                                 serial: serial, layoutSize: bounds.size)
         }
+        guard current != displays else { return }
+        displays = current
         DisplayTint.forgetDisconnected(Set(displays.map(\.id)))
     }
 
@@ -342,12 +371,6 @@ final class OizysModel: ObservableObject {
     }
 
     // MARK: - Permission and paths
-
-    /// This process's own Screen Recording grant. The driver is a separate executable with a
-    /// separate grant, which is why the service log is worth pointing at as well.
-    var screenRecordingGranted: Bool {
-        isPreview ? previewRecordingGranted : CGPreflightScreenCaptureAccess()
-    }
 
     /// The only place in the app that asks. Everything else reports and waits.
     func requestScreenRecording() {
@@ -697,9 +720,25 @@ final class OizysModel: ObservableObject {
         }
     }
 
-    func start() { service { OizysLifecycle.resume() } }
-    func stop() { service { OizysLifecycle.stop() } }
-    func restart() { service { OizysLifecycle.command("restart") } }
+    // Production owns its supervisor directly. Unloading the login job from its
+    // own menu would also quit the app and take the Resume button with it.
+    func start() {
+        guard let controlDriver else { service { OizysLifecycle.resume() }; return }
+        paused = false
+        controlDriver(.resume)
+    }
+
+    func stop() {
+        guard let controlDriver else { service { OizysLifecycle.stop() }; return }
+        paused = true
+        controlDriver(.pause)
+    }
+
+    func restart() {
+        guard let controlDriver else { service { OizysLifecycle.command("restart") }; return }
+        paused = false
+        controlDriver(.restart)
+    }
     func setLoginStart(_ on: Bool) {
         service { OizysLifecycle.command(on ? "login-enable" : "login-disable") }
     }
@@ -712,10 +751,10 @@ final class OizysModel: ObservableObject {
     /// because this lives in the same file as the declarations.
     static func preview(recordingGranted: Bool = true,
                         phase: OizysLifecycle.SupervisorStatus.Phase = .forwarding,
-                        headMask: Int = 3, dockCount: Int = 1) -> OizysModel {
+                        headMask: Int = 3, dockCount: Int = 1, active: String = "left,right") -> OizysModel {
         let model = OizysModel(driver: nil)
         model.isPreview = true
-        model.previewRecordingGranted = recordingGranted
+        model.screenRecordingGranted = recordingGranted
         SidecarAuto.shared.previewStatus("Connected")
         model.displays = [
             OizysDisplay(id: 1, kind: .builtin, width: 2560, height: 1664, refresh: 60,
@@ -732,6 +771,10 @@ final class OizysModel: ObservableObject {
                          serial: 0x4d560002),
         ]
         model.running = recordingGranted && dockCount == 1
+        model.displays.removeAll { display in
+            guard let head = display.head else { return false }
+            return !model.running || (headMask & (1 << head)) == 0
+        }
         model.supervisorStatus = OizysLifecycle.SupervisorStatus(version: 1, pid: 1,
                                                                 phase: phase,
                                                                 headMask: phase == .forwarding ? headMask : 0)
@@ -740,6 +783,7 @@ final class OizysModel: ObservableObject {
         model.loginEnabled = true
         model.displaySleepMinutes = 30
         model.settings = [
+            Setting(id: "heads.active", value: active, fallback: "left,right"),
             Setting(id: "capture.fps", value: "60", fallback: "60"),
             Setting(id: "control.poll_ms", value: "13", fallback: "13"),
             Setting(id: "head.left.brightness", value: "72", fallback: "100"),
@@ -755,6 +799,8 @@ final class OizysModel: ObservableObject {
             Setting(id: "sidecar.require_desk", value: "true", fallback: "true"),
             Setting(id: "sidecar.device", value: "iPad Pro", fallback: ""),
             Setting(id: "power.saving", value: "true", fallback: "true"),
+            Setting(id: "power.light_fps", value: "30", fallback: "30"),
+            Setting(id: "power.video_fps", value: "30", fallback: "30"),
             Setting(id: "power.idle_fps", value: "10", fallback: "10"),
             Setting(id: "power.idle_after_s", value: "20", fallback: "20"),
             Setting(id: "dock.buffers", value: "2", fallback: "2"),
