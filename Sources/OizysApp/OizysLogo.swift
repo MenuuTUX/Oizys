@@ -226,5 +226,19 @@ struct HalftoneSlider: View {
         .frame(height: 16)
         .accessibilityLabel(Text(label))
         .accessibilityValue(Text(announcedValue ?? "\(Int(value * 100)) percent"))
+        .accessibilityAdjustableAction { direction in
+            let next: Double
+            switch direction {
+            case .increment:
+                next = min(1, value + 0.05)
+            case .decrement:
+                next = max(0, value - 0.05)
+            @unknown default:
+                return
+            }
+            guard next != value else { return }
+            value = next
+            scheduleCommit()
+        }
     }
 }
