@@ -25,7 +25,7 @@ PROJECT = ROOT / "Oizys.xcodeproj"
 
 FRAMEWORKS = [
     "AppKit", "Foundation", "CoreFoundation", "CoreGraphics", "CoreMedia", "CoreVideo", "IOKit",
-    "IOUSBHost", "Security", "ScreenCaptureKit", "ImageIO", "UniformTypeIdentifiers",
+    "IOUSBHost", "IOSurface", "Metal", "Security", "ScreenCaptureKit", "ImageIO", "UniformTypeIdentifiers",
 ]
 CONFIGS = ["Debug", "Release", "Profile", "DebugMinimal", "DebugVerbose", "DebugFallback", "Production", "ProductionFallback", "ProductionProfile", "ProductionFallbackProfile"]
 XCCONFIG = {

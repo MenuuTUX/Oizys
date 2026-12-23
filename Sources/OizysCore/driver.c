@@ -2,6 +2,7 @@
 #include "oizys_config.h"
 #include "oizys_dl3.h"
 #include "oizys_encode.h"
+#include "oizys_gpu.h"
 #include "oizys_profile.h"
 
 #include <CommonCrypto/CommonDigest.h>
@@ -129,6 +130,10 @@ struct OizysDriver {
        can reuse this storage as soon as the previous USB write returns. */
     uint8_t *stream_bytes;
     size_t stream_capacity;
+    /* The Metal encoder, which then owns the fingerprints, debt and strip cache; `damage`
+       keeps only its totals. NULL means the C encoder does all of it. */
+    void *gpu;
+    uint8_t gpu_cached[OIZYS_DL3_MAX_HEADS]; /* the GPU holds a complete desktop to repeat */
     /* When the capture worker last ran the control clock. Written on that queue, read from
        the main-queue watchdog, so a hung worker stops the supervisor heartbeat. */
     _Atomic uint64_t serviced_ns;
@@ -863,7 +868,8 @@ OizysDriver *oizys_driver_engage(OizysSession *session, uint16_t product_id) {
         free(driver);
         return NULL;
     }
-    oizys_log("native Ridge control session engaged");
+    driver->gpu = oizys_gpu_create();
+    oizys_log("native Ridge control session engaged; %s encoder", driver->gpu ? "Metal" : "C");
     return driver;
 }
 
@@ -1485,7 +1491,7 @@ static int build_video_arm(ByteBuffer *arm, OizysDriver *driver, uint8_t head) {
  * delimiter, so a 502 KB raster arrived as seven malformed frames and halted the
  * endpoint a second or so into scanout.
  */
-static int submit_video(OizysDriver *driver, uint8_t head, const ByteBuffer *stream) {
+static int submit_video(OizysDriver *driver, uint8_t head, const ByteBuffer *stream, int wait) {
     uint8_t endpoint = driver->profile->video_endpoint[head];
     if (stream->length == 0) {
         return 0;
@@ -1494,8 +1500,8 @@ static int submit_video(OizysDriver *driver, uint8_t head, const ByteBuffer *str
     driver->recent_video[head][recent].sequence = driver->frame_seq[head];
     driver->recent_video[head][recent].length = stream->length;
     OIZYS_PROFILE_BEGIN(usb, OIZYS_ZONE_USB_WRITE);
-    int wrote = oizys_session_bulk_out_frame(driver->session, endpoint, stream->bytes,
-                                             stream->length);
+    int wrote = (wait ? oizys_session_bulk_out_frame : oizys_session_bulk_out_begin)(
+        driver->session, endpoint, stream->bytes, stream->length);
     OIZYS_PROFILE_END(usb, OIZYS_ZONE_USB_WRITE);
     if (wrote < 0) {
         oizys_log("video endpoint 0x%02x rejected %zu-byte frame", endpoint, stream->length);
@@ -1544,7 +1550,7 @@ static int send_solid_frame(OizysDriver *driver, uint8_t head, int with_arm, uin
     if (rc == 0 && build_solid_frame(&stream, head, driver->frame_seq[head], red, green, blue) < 0) {
         rc = -1;
     }
-    if (rc == 0 && submit_video(driver, head, &stream) < 0) {
+    if (rc == 0 && submit_video(driver, head, &stream, 1) < 0) {
         rc = -1;
     }
     if (rc == 0) {
@@ -1554,11 +1560,15 @@ static int send_solid_frame(OizysDriver *driver, uint8_t head, int with_arm, uin
     return rc;
 }
 
-static int send_random_tail(OizysDriver *driver, uint16_t id, uint16_t sub, const char *name) {
+static int send_tail(OizysDriver *driver, uint16_t id, uint16_t sub, const char *name) {
     uint8_t plain[32];
     inner_header(plain, sizeof(plain), id, sub, driver->inner_counter);
     if (oizys_hdcp_random(plain + 22, 10) < 0) return -1;
-    if (send_inner(driver, id, plain, sizeof(plain), name) < 0) {
+    return send_inner(driver, id, plain, sizeof(plain), name) < 0 ? -1 : 0;
+}
+
+static int send_random_tail(OizysDriver *driver, uint16_t id, uint16_t sub, const char *name) {
+    if (send_tail(driver, id, sub, name) < 0) {
         return -1;
     }
     drain_control_debug(driver, 8, 0.001);
@@ -1787,6 +1797,28 @@ static int refresh_strip_bodies(OizysDriver *driver, uint8_t head, const uint8_t
     return atomic_load(&failed) ? -1 : 0;
 }
 
+/* Wait out the head's last GPU-encoded frame, whose buffer is about to be reused. */
+static int finish_video(OizysDriver *driver, uint8_t head) {
+    return oizys_session_bulk_out_finish(driver->session, driver->profile->video_endpoint[head]);
+}
+
+/* Send `body_len` bytes of framed records already in `stream`, which has a trailer's worth of
+ * room (or grows by it), `presentations` times. Without `wait` the last write is left running,
+ * so the other head can encode meanwhile. */
+static int submit_records(OizysDriver *driver, uint8_t head, ByteBuffer *stream, size_t body_len,
+                          int presentations, int wait) {
+    int rc = 0;
+    stream->length = body_len + 96;
+    for (int copy = 0; rc == 0 && copy < presentations; copy++) {
+        /* The last copy may still be reading the trailer this is about to replace. */
+        if (!wait && finish_video(driver, head) < 0) return -1;
+        make_frame_trailer(stream->bytes + body_len, head, driver->frame_seq[head]);
+        rc = submit_video(driver, head, stream, wait);
+        driver->frame_seq[head]++;
+    }
+    return rc;
+}
+
 /*
  * One logical frame, presented `presentations` times. Each presentation carries the same
  * records under a freshly advanced trailer, whose phase is how the dock steps to the next
@@ -1801,23 +1833,74 @@ static int submit_strip_frame(OizysDriver *driver, uint8_t head, const OizysStri
         OIZYS_PROFILE_END(submit, OIZYS_ZONE_SUBMIT);
         return -1;
     }
-    uint8_t trailer[96];
+    static const uint8_t trailer[96];
     int rc = build_body_records(&stream, driver, head, strips, count);
     size_t body_len = stream.length;
-    if (rc == 0) {
-        make_frame_trailer(trailer, head, driver->frame_seq[head]);
-        rc = buffer_append(&stream, trailer, sizeof(trailer));
-    }
-    for (int copy = 0; rc == 0 && copy < presentations; copy++) {
-        if (copy) make_frame_trailer(stream.bytes + body_len, head, driver->frame_seq[head]);
-        rc = submit_video(driver, head, &stream);
-        driver->frame_seq[head]++;
-    }
+    if (rc == 0) rc = buffer_append(&stream, trailer, sizeof(trailer));
+    if (rc == 0) rc = submit_records(driver, head, &stream, body_len, presentations, 1);
     /* Keep whatever capacity the frame grew to; the buffer is reused, not freed. */
     driver->stream_bytes = stream.bytes;
     driver->stream_capacity = stream.capacity;
     OIZYS_PROFILE_END(submit, OIZYS_ZONE_SUBMIT);
     return rc;
+}
+
+/* Give up on the GPU for this session. The C encoder starts from an empty cache, so both
+ * heads repaint. The encoder is leaked on purpose: a command buffer that missed its deadline
+ * may still be using its memory. */
+static void retire_gpu(OizysDriver *driver) {
+    oizys_log("Metal encoder failed or stalled; continuing with the C encoder");
+    driver->gpu = NULL;
+    for (int head = 0; head < OIZYS_DL3_MAX_HEADS; head++) {
+        driver->gpu_cached[head] = 0;
+        driver->damage[head].keyframe_owed = 1;
+        driver->recode[head] = 1;
+    }
+}
+
+static void install_head_tables(OizysDriver *driver, uint8_t head) {
+    oizys_video_set_gain(driver->gain_q8[head]);
+    oizys_video_set_contrast(driver->contrast_q8[head]);
+    oizys_video_set_warmth(driver->warmth[head]);
+    oizys_video_set_channel_lut(driver->cal_active[head] ? driver->cal_table[head] : NULL);
+}
+
+/* Encode and frame one capture, or with no surface the strips still owed, on the GPU. */
+static int encode_on_gpu(OizysDriver *driver, uint8_t head, IOSurfaceRef surface,
+                         const OizysDirtyRect *rects, int rect_count, OizysGpuFrame *frame) {
+    OizysDamageMap *map = &driver->damage[head];
+    uint8_t mark[OIZYS_MAX_STRIPS];
+    if (surface) {
+        oizys_damage_mark(map, rects, rect_count, mark);
+        install_head_tables(driver, head);
+    }
+    OIZYS_PROFILE_BEGIN(encode, OIZYS_ZONE_ENCODE_STRIPS);
+    int rc = oizys_gpu_encode(driver->gpu, head, surface, mark,
+                              (map->keyframe_owed ? OIZYS_GPU_KEYFRAME : 0) |
+                                  (driver->recode[head] ? OIZYS_GPU_RECODE : 0),
+                              surface ? oizys_video_active_lut() : NULL, frame);
+    OIZYS_PROFILE_END(encode, OIZYS_ZONE_ENCODE_STRIPS);
+    if (rc < 0) {
+        retire_gpu(driver);
+        return -1;
+    }
+    map->changed = (uint16_t)frame->changed;
+    if (surface) driver->gpu_cached[head] = 1;
+    return 0;
+}
+
+static int submit_gpu_frame(OizysDriver *driver, uint8_t head, const OizysGpuFrame *frame) {
+    OizysDamageMap *map = &driver->damage[head];
+    OIZYS_PROFILE_BEGIN(submit, OIZYS_ZONE_SUBMIT);
+    driver->last_video_ns[head] = monotonic_ns();
+    ByteBuffer stream = {frame->bytes, 0, frame->length + 96};
+    int rc = submit_records(driver, head, &stream, frame->length,
+                            map->keyframe_owed ? OIZYS_DAMAGE_REPEATS : 1, 0);
+    OIZYS_PROFILE_END(submit, OIZYS_ZONE_SUBMIT);
+    if (rc < 0) return -1;
+    map->keyframe_owed = 0;
+    map->repeats_left = (uint8_t)frame->repeats_left;
+    return 0;
 }
 
 /*
@@ -1890,6 +1973,8 @@ int oizys_driver_refresh_head(OizysDriver *driver, uint8_t head) {
     if (!driver || head >= driver->profile->head_count || !driver->active[head]) {
         return -1;
     }
+    /* A frame that failed after it was submitted surfaces here if no other follows it. */
+    if (finish_video(driver, head) < 0) return -1;
     /* Nothing is cached to repay from until the first full frame has landed. */
     if (driver->damage[head].keyframe_owed && !driver->blanked[head]) {
         return 0;
@@ -1924,7 +2009,8 @@ int oizys_driver_refresh_head(OizysDriver *driver, uint8_t head) {
         driver->blanked[head] = 0;
         driver->damage[head].keyframe_owed = 1;
     }
-    if (driver->damage[head].keyframe_owed && !driver->strip_body[head][0]) {
+    if (driver->damage[head].keyframe_owed &&
+        !(driver->gpu ? driver->gpu_cached[head] : driver->strip_body[head][0] != NULL)) {
         return 0;
     }
 
@@ -1942,6 +2028,13 @@ int oizys_driver_refresh_head(OizysDriver *driver, uint8_t head) {
     if (keepalive_s > 0 && driver->last_video_ns[head] &&
         now - driver->last_video_ns[head] >= (uint64_t)keepalive_s * 1000000000ull) {
         driver->damage[head].keyframe_owed = 1;
+    }
+    if (driver->gpu) {
+        OizysGpuFrame frame;
+        if (!driver->damage[head].keyframe_owed && !driver->damage[head].repeats_left) return 0;
+        /* A failure here leaves both heads due for a repaint through the C encoder. */
+        if (encode_on_gpu(driver, head, NULL, NULL, 0, &frame) < 0) return 0;
+        return submit_gpu_frame(driver, head, &frame);
     }
     OizysStrip owed[OIZYS_MAX_STRIPS];
     int count = oizys_damage_owed(&driver->damage[head], owed, OIZYS_MAX_STRIPS);
@@ -2029,6 +2122,17 @@ static void record_motion(OizysDriver *driver, uint8_t head) {
     }
 }
 
+/* A static desktop is silent on the control plane, which makes a healthy idle stream look
+ * identical to a dead one in the log. Say so periodically. */
+static void log_scanout(const OizysDriver *driver, uint8_t head, int count, int keyframe,
+                        int presentations) {
+    if (keyframe || driver->frame_seq[head] % 64 < (uint32_t)presentations) {
+        oizys_log("head %u scanout: frame %u, %d of %u strips%s", head, driver->frame_seq[head],
+                  count, driver->damage[head].rows * driver->damage[head].cols,
+                  keyframe ? " (keyframe)" : "");
+    }
+}
+
 static int present_bgra_mosaic(OizysDriver *driver, uint8_t head, const uint8_t *bgra,
                                size_t stride, uint32_t width, uint32_t height,
                                const OizysDirtyRect *rects, int rect_count) {
@@ -2063,10 +2167,7 @@ static int present_bgra_mosaic(OizysDriver *driver, uint8_t head, const uint8_t 
     /* Continuous identical frames can keep the timer's quiet-period check false. */
     if (count == 0) return oizys_driver_refresh_head(driver, head);
     int keyframe = driver->damage[head].keyframe_owed;
-    oizys_video_set_gain(driver->gain_q8[head]);
-    oizys_video_set_contrast(driver->contrast_q8[head]);
-    oizys_video_set_warmth(driver->warmth[head]);
-    oizys_video_set_channel_lut(driver->cal_active[head] ? driver->cal_table[head] : NULL);
+    install_head_tables(driver, head);
     if (refresh_strip_bodies(driver, head, bgra, stride, width, height, owed, count) < 0 ||
         submit_strip_frame(driver, head, owed, count, presentations) < 0) {
         return -1;
@@ -2074,14 +2175,48 @@ static int present_bgra_mosaic(OizysDriver *driver, uint8_t head, const uint8_t 
     record_motion(driver, head);
     driver->recode[head] = 0;
     oizys_damage_presented(&driver->damage[head]);
-    /* A static desktop is silent on the control plane, which makes a healthy idle stream
-     * look identical to a dead one in the log. Say so periodically. */
-    if (keyframe || driver->frame_seq[head] % 64 < (uint32_t)presentations) {
-        oizys_log("head %u scanout: frame %u, %d of %u strips%s", head, driver->frame_seq[head],
-                  count, driver->damage[head].rows * driver->damage[head].cols,
-                  keyframe ? " (keyframe)" : "");
-    }
+    log_scanout(driver, head, count, keyframe, presentations);
     return 0;
+}
+
+/* As present_bgra_mosaic, without the CPU ever reading a pixel. */
+static int present_surface(OizysDriver *driver, uint8_t head, IOSurfaceRef surface,
+                           const OizysDirtyRect *rects, int rect_count) {
+    OizysDamageMap *map = &driver->damage[head];
+    OizysGpuFrame frame;
+    if (finish_video(driver, head) < 0) return -1;
+    if (!driver->blanked[head]) check_head_correction(driver, head);
+    if (encode_on_gpu(driver, head, surface, rects, rect_count, &frame) < 0) return 1;
+    if (driver->blanked[head]) {
+        if (!frame.changed) return oizys_driver_refresh_head(driver, head);
+        driver->blanked[head] = 0;
+        map->keyframe_owed = 1;
+        check_head_correction(driver, head);
+        uint32_t changed = frame.changed;
+        if (encode_on_gpu(driver, head, surface, rects, rect_count, &frame) < 0) return 1;
+        map->changed = (uint16_t)changed; /* the first pass already absorbed the change */
+        oizys_log("head %u woke on new content", head);
+    }
+    if (!frame.owed) return oizys_driver_refresh_head(driver, head);
+    int keyframe = map->keyframe_owed;
+    if (submit_gpu_frame(driver, head, &frame) < 0) return -1;
+    record_motion(driver, head);
+    driver->recode[head] = 0;
+    log_scanout(driver, head, (int)frame.owed, keyframe, keyframe ? OIZYS_DAMAGE_REPEATS : 1);
+    return 0;
+}
+
+int oizys_driver_present_surface(OizysDriver *driver, uint8_t head, IOSurfaceRef surface,
+                                 const OizysDirtyRect *rects, int rect_count) {
+    if (!driver || !driver->gpu || !surface || head >= driver->profile->head_count ||
+        !driver->active[head] || IOSurfaceGetWidth(surface) != 1920 ||
+        IOSurfaceGetHeight(surface) != 1080) {
+        return 1;
+    }
+    OIZYS_PROFILE_BEGIN(present, OIZYS_ZONE_PRESENT);
+    int rc = present_surface(driver, head, surface, rects, rect_count);
+    OIZYS_PROFILE_END(present, OIZYS_ZONE_PRESENT);
+    return rc;
 }
 
 int oizys_driver_present_bgra_dirty(OizysDriver *driver, uint8_t head, const uint8_t *bgra,
@@ -2115,7 +2250,9 @@ static int service_control(OizysDriver *driver) {
     }
     /* Settings changed elsewhere take effect here, without a restart. */
     oizys_config_refresh_if_changed();
-    if (send_random_tail(driver, 0x14, 0x0c, NULL) < 0) {
+    /* The replies are the dock's trace. Decrypting them is only worth it to a build that can
+     * log them; otherwise they are drained unread below. */
+    if ((OIZYS_DIAGNOSTICS ? send_random_tail : send_tail)(driver, 0x14, 0x0c, NULL) < 0) {
         return -1;
     }
     const OizysConfig *config = oizys_config();
@@ -2160,6 +2297,12 @@ void oizys_driver_destroy(OizysDriver *driver) {
             for (int strip = 0; strip < OIZYS_MAX_STRIPS; strip++) {
                 free(driver->strip_body[head][strip]);
             }
+        }
+        if (driver->gpu) {
+            /* USB may still be reading the encoder's frame buffers. */
+            int idle = 1;
+            for (uint8_t head = 0; head < driver->profile->head_count; head++) idle &= finish_video(driver, head) == 0;
+            if (idle) oizys_gpu_destroy(driver->gpu);
         }
         free(driver->stream_bytes);
         memset(driver, 0, sizeof(*driver));

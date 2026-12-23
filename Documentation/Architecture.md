@@ -62,8 +62,34 @@ A 1920×1080 surface is divided into 64×16 strips, 2040 of them. Each frame:
    of margin, so every buffer receives it before the debt clears.
 
 `encode.c` holds the ledger, `wht.c` the codec. Each head has its own strip cache.
-The two heads share a growable USB buffer because a single queue submits frames
-and each write finishes before the next one starts.
+In the C encoder the two heads share a growable USB buffer because a single queue submits
+frames and each write finishes before the next one starts. On the GPU path each head has its own
+buffer. Its write is left running while the other head encodes, and is collected before that
+head's buffer is touched again.
+
+### On the GPU
+
+The four steps above normally run as Metal compute passes over the captured IOSurface, in
+`Sources/OizysPlatform/GpuEncoder.swift`. The CPU marks which strips to look at, submits one
+command buffer, and hands the finished records to USB from the same shared memory.
+
+- `encode_block` runs one thread per 8x8 block. It fingerprints the pixels and writes the
+  block's entropy-coded bits.
+- `encode_strip` runs one thread per strip. It compares the fingerprint and splices the
+  blocks into the strip's cached body.
+- `plan_row`, `plan_frame`, `frame_row` and `copy_strip` charge macro tiles and lay the
+  records out at their final offsets.
+
+The GPU spends most of a paced workload at a low clock, so the shape of these passes matters
+more than a flat-out benchmark suggests. An earlier version used one threadgroup per strip
+with 7 KB of threadgroup memory. It looked fast in a loop, took about 15 ms a frame live, and
+halved the frame rate. Time any change with frames paced as the driver paces them.
+
+`encode.c` and `wht.c` still define the format. They take over when there is no Metal device,
+a strip does not fit its slot, or a command buffer misses 250 ms. That limit is well inside
+the second of silence after which the dock drops HDMI. The switch lasts for the session and
+starts with a full repaint, because the two encoders do not share a cache.
+`Tests/test_gpu_encoder.py` compares their output byte for byte.
 
 ## Codec
 
@@ -129,7 +155,8 @@ debt only after two capture periods without a fresh presentation.
 
 Each sample buffer carries `SCStreamFrameInfo.dirtyRects`, the compositor's own account of
 what moved. Swift copies it into `OizysDirtyRect` values and hands it to C with the frame;
-`oizys_damage_plan_dirty` then fingerprints only the strips those rectangles cover and
+`oizys_damage_mark` marks the strips those rectangles cover, and either encoder then
+fingerprints only those and
 carries every other strip's previous fingerprint forward unchanged.
 
 Before this, every frame re-read all 8 MB of the surface to find out which 64×16 strips had
@@ -178,9 +205,9 @@ This first recovery implementation recreates virtual displays when its worker re
 applications may move windows during that gap. Preserving virtual-display identity and
 window placement across worker replacement remains work for the persistent display host.
 The menu-bar user interface and the Apple-framework adapters are Swift; protocol,
-encoding, transport and process supervision are C. The Swift layer never touches a pixel:
-it forwards the sample buffer and the compositor's dirty rectangles into C and stops
-there. The encoder uses ARM CRC instructions
+encoding, transport and process supervision are C. The Swift layer never touches a pixel on the CPU:
+it forwards the sample buffer and the compositor's dirty rectangles into C, and binds the
+Metal passes C asks for. The C encoder uses ARM CRC instructions
 and NEON intrinsics where measured.
 
 

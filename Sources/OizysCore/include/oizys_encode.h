@@ -75,6 +75,10 @@ int oizys_damage_plan(OizysDamageMap *map, const uint8_t *bgra, size_t stride,
 int oizys_damage_plan_dirty(OizysDamageMap *map, const uint8_t *bgra, size_t stride,
                             const OizysDirtyRect *rects, int rect_count, OizysStrip *out,
                             int max_out, int *presentations);
+/* Flag the strips this frame must re-fingerprint, one byte per strip, and advance the
+   verification sweep. Returns 1 when that is all of them. */
+int oizys_damage_mark(OizysDamageMap *map, const OizysDirtyRect *rects, int rect_count,
+                      uint8_t *mark);
 /* The strips that still owe a transmission, without re-reading the surface. */
 int oizys_damage_owed(const OizysDamageMap *map, OizysStrip *out, int max_out);
 void oizys_damage_presented(OizysDamageMap *map);

@@ -99,7 +99,9 @@ static const Field FIELDS[] = {
     /* Load-bearing. Polling the dock harder than this reads back as a false disconnect. */
     F("control.poll_ms", FIELD_INT, control_poll_ms, "13", 8, 50),
     F("control.heartbeat_s", FIELD_INT, control_heartbeat_s, "3", 1, 10),
-    F("refresh_clock_hz", FIELD_INT, refresh_clock_hz, "100", 20, 1000),
+    /* Every tick wakes the CPU. A poll is due 13 ms after the last, so a 100 Hz clock sent one
+     * every second tick: the dock has always seen about 50 a second, and 50 Hz keeps that. */
+    F("refresh_clock_hz", FIELD_INT, refresh_clock_hz, "50", 20, 1000),
     F("codec.ceiling.sync", FIELD_INT, codec_ceiling_sync, "7", 1, 15),
     F("codec.ceiling.dc", FIELD_INT, codec_ceiling_dc, "10", 1, 15),
     F("codec.ceiling.chroma_ac", FIELD_INT, codec_ceiling_chroma_ac, "10", 1, 15),

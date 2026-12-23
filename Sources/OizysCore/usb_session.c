@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOCFPlugIn.h>
 #include <IOKit/usb/IOUSBLib.h>
+#include <mach/mach.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -17,6 +18,7 @@
 #define INBOX 32
 typedef IOUSBInterfaceInterface550 USBInterface;
 typedef IOUSBDeviceInterface650 USBDevice;
+typedef struct { int busy; UInt32 length; IOReturn rc; } PendingWrite;
 struct OizysSession {
     USBDevice **device;
     USBInterface **iface, **iface1;
@@ -34,6 +36,8 @@ struct OizysSession {
     unsigned inbox_r, inbox_w, inbox_n;
     uint8_t identity[64];
     int identity_len;
+    mach_port_t completions;
+    PendingWrite writes[16]; /* by endpoint number */
 };
 
 static int number(io_service_t service, CFStringRef key) {
@@ -187,6 +191,7 @@ OizysSession *oizys_session_open(int capture) {
         }
     }
     if (!s->pipes[0x02] || !s->pipes[0x84] || !s->pipes[0x08] || !s->pipes[0x0b]) goto fail;
+    if ((*s->iface)->CreateInterfaceAsyncPort(s->iface, &s->completions)) goto fail;
     if (pthread_create(&s->reader, NULL, read_control, s)) goto fail;
     s->reader_started = 1;
     oizys_log("C USB session open: endpoints 02/84/08/0b, identity=%d bytes", s->identity_len);
@@ -206,7 +211,49 @@ int oizys_session_bulk_out(OizysSession *s, uint8_t ep, const void *data, size_t
     return (int)length;
 }
 int oizys_session_bulk_out_frame(OizysSession *s, uint8_t ep, const void *data, size_t length) {
+    if (oizys_session_bulk_out_finish(s, ep) < 0) return -1;
     return oizys_session_bulk_out(s, ep, data, length);
+}
+
+static void write_completed(void *context, IOReturn rc, void *written) {
+    PendingWrite *w = context;
+    w->rc = rc ? rc : (UInt32)(uintptr_t)written == w->length ? kIOReturnSuccess : kIOReturnUnderrun;
+    w->busy = 0;
+}
+
+int oizys_session_bulk_out_begin(OizysSession *s, uint8_t ep, const void *data, size_t length) {
+    if (oizys_session_bulk_out_finish(s, ep) < 0) return -1;
+    if (!s || !s->iface || !data || !length || length > INT_MAX || ep >= 16 || !s->pipes[ep] ||
+        atomic_load(&s->closing) || atomic_load(&s->failed)) return -1;
+    PendingWrite *w = &s->writes[ep];
+    *w = (PendingWrite){1, (UInt32)length, kIOReturnSuccess};
+    IOReturn rc = (*s->iface)->WritePipeAsyncTO(s->iface, s->pipes[ep], (void *)data, (UInt32)length,
+                                                2000, 2000, write_completed, w);
+    if (rc) { w->busy = 0; oizys_log("bulk OUT 0x%02x %zu failed: 0x%08x", ep, length, rc); return -1; }
+    return (int)length;
+}
+
+/* Completions for every endpoint share one port, so waiting for one may retire another. */
+int oizys_session_bulk_out_finish(OizysSession *s, uint8_t ep) {
+    if (!s) return 0;
+    if (ep >= 16) return -1;
+    PendingWrite *w = &s->writes[ep];
+    int aborted = 0;
+    while (w->busy) {
+        struct { mach_msg_header_t header; uint8_t body[1024]; } message = {0};
+        kern_return_t kr = mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message),
+                                    s->completions, 3000, MACH_PORT_NULL);
+        if (kr == KERN_SUCCESS) { IODispatchCalloutFromMessage(NULL, &message.header, NULL); continue; }
+        /* The request's own 2 s limit has passed. The kernel still owns the buffer until it
+           says otherwise, so cancel once and collect that. */
+        oizys_log("bulk OUT 0x%02x completion missing: 0x%08x", ep, kr);
+        if (aborted++) return -1;
+        (*s->iface)->AbortPipe(s->iface, s->pipes[ep]);
+    }
+    IOReturn rc = w->rc;
+    w->rc = kIOReturnSuccess;
+    if (rc) { oizys_log("bulk OUT 0x%02x %u failed: 0x%08x", ep, w->length, rc); return -1; }
+    return 0;
 }
 int oizys_session_recv(OizysSession *s, void *data, size_t capacity, size_t *got, double timeout) {
     if (got) *got = 0;

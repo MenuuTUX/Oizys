@@ -38,11 +38,14 @@ private final class CaptureDelegate: NSObject, SCStreamOutput, SCStreamDelegate 
 
     deinit { oizys_output_destroy(output) }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        // Look the few keys up in place: bridging the attachments to Swift dictionaries cost
+        // 60-190 us of CPU per frame against 10-20 us for this.
         guard type == .screen,
-              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let first = attachments.first, let status = first[.status] as? NSNumber,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as NSArray?,
+              let first = attachments.firstObject as? NSDictionary,
+              let status = first.object(forKey: SCStreamFrameInfo.status.rawValue) as? NSNumber,
               status.intValue == SCFrameStatus.complete.rawValue else { return }
-        let displayed = (first[.displayTime] as? NSNumber)?.uint64Value ?? 0
+        let displayed = (first.object(forKey: SCStreamFrameInfo.displayTime.rawValue) as? NSNumber)?.uint64Value ?? 0
         let rects = dirtyRects(first)
         rects.withUnsafeBufferPointer {
             oizys_output_enqueue(output, sampleBuffer, status.int32Value, displayed,
@@ -60,13 +63,14 @@ private final class CaptureDelegate: NSObject, SCStreamOutput, SCStreamDelegate 
 // does not fit, which is the only thing that stays correct if that assumption ever breaks.
 // An empty list means "no rectangles reported", which is not the same as "nothing changed"
 // and is passed through as a full pass.
-private func dirtyRects(_ info: [SCStreamFrameInfo: Any]) -> [OizysDirtyRect] {
-    guard let raw = info[.dirtyRects] as? [[String: Any]], !raw.isEmpty,
+private func dirtyRects(_ info: NSDictionary) -> [OizysDirtyRect] {
+    guard let raw = info.object(forKey: SCStreamFrameInfo.dirtyRects.rawValue) as? NSArray, raw.count > 0,
           raw.count <= Int(OIZYS_CAPTURE_MAX_RECTS) else { return [] }
     var out: [OizysDirtyRect] = []
     out.reserveCapacity(raw.count)
     for entry in raw {
-        guard let rect = CGRect(dictionaryRepresentation: entry as CFDictionary) else { return [] }
+        guard let entry = entry as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: entry as CFDictionary) else { return [] }
         // Validate the compositor value before integral can normalize a malformed
         // negative-size CGRect into a plausible positive rectangle.
         guard rect.origin.x.isFinite, rect.origin.y.isFinite,

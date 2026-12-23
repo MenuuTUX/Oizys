@@ -83,6 +83,11 @@ int oizys_session_bulk_out(OizysSession *s, uint8_t ep, const void *data, size_t
 /* Send one complete video frame as one IOUSBHost request. Never append a separate
  * zero-length request, including when the frame length is packet-aligned. */
 int oizys_session_bulk_out_frame(OizysSession *s, uint8_t ep, const void *data, size_t len);
+/* The same single request, without waiting for it. `data` must stay untouched until
+ * oizys_session_bulk_out_finish, which waits and returns -1 if the write failed. One write per
+ * endpoint at a time; both calls belong to the thread that owns the video endpoints. */
+int oizys_session_bulk_out_begin(OizysSession *s, uint8_t ep, const void *data, size_t len);
+int oizys_session_bulk_out_finish(OizysSession *s, uint8_t ep);
 int oizys_session_recv(OizysSession *s, void *data, size_t cap, size_t *got, double timeout_s);
 int oizys_session_ctrl(OizysSession *s, uint8_t bm, uint8_t req, uint16_t value, uint16_t index,
                        void *data, uint16_t len, double timeout_s);

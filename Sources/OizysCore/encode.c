@@ -208,27 +208,36 @@ static int mark_rect(const OizysDamageMap *map, OizysDirtyRect rect, uint8_t *ma
     return 1;
 }
 
+int oizys_damage_mark(OizysDamageMap *map, const OizysDirtyRect *rects, int rect_count,
+                      uint8_t *mark) {
+    /* A keyframe has no previous fingerprint to carry forward, and an absent rect list is
+       no information at all. Both mean read everything. */
+    int full = map->keyframe_owed || !rects || rect_count <= 0;
+    memset(mark, 0, OIZYS_MAX_STRIPS);
+    for (int i = 0; !full && i < rect_count; i++) {
+        full = !mark_rect(map, rects[i], mark);
+    }
+    if (full) {
+        memset(mark, 1, OIZYS_MAX_STRIPS);
+    } else {
+        /* This frame's share of the verification sweep. See OIZYS_DAMAGE_SWEEP. */
+        for (uint32_t row = map->sweep % OIZYS_DAMAGE_SWEEP; row < map->rows;
+             row += OIZYS_DAMAGE_SWEEP) {
+            memset(&mark[row * map->cols], 1, map->cols);
+        }
+    }
+    map->sweep++;
+    return full;
+}
+
 int oizys_damage_plan_dirty(OizysDamageMap *map, const uint8_t *bgra, size_t stride,
                             const OizysDirtyRect *rects, int rect_count, OizysStrip *out,
                             int max_out, int *presentations) {
-    /* A keyframe has no previous fingerprint to carry forward, and an absent rect list is
-       no information at all. Both mean read everything. */
-    if (map->keyframe_owed || !rects || rect_count <= 0) {
+    uint8_t mark[OIZYS_MAX_STRIPS];
+    if (oizys_damage_mark(map, rects, rect_count, mark)) {
+        map->sweep--; /* the full pass counts itself */
         return oizys_damage_plan(map, bgra, stride, out, max_out, presentations);
     }
-    uint8_t mark[OIZYS_MAX_STRIPS];
-    memset(mark, 0, sizeof(mark));
-    for (int i = 0; i < rect_count; i++) {
-        if (!mark_rect(map, rects[i], mark)) {
-            return oizys_damage_plan(map, bgra, stride, out, max_out, presentations);
-        }
-    }
-    /* This frame's share of the verification sweep. See OIZYS_DAMAGE_SWEEP. */
-    for (uint32_t row = map->sweep % OIZYS_DAMAGE_SWEEP; row < map->rows;
-         row += OIZYS_DAMAGE_SWEEP) {
-        memset(&mark[row * map->cols], 1, map->cols);
-    }
-    map->sweep++;
 
     OIZYS_PROFILE_BEGIN(plan, OIZYS_ZONE_DAMAGE_PLAN);
     OIZYS_PROFILE_BEGIN(hash, OIZYS_ZONE_DAMAGE_HASH);

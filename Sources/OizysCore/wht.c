@@ -529,6 +529,10 @@ void oizys_video_set_channel_lut(const uint8_t (*tables)[256]) {
     rebuild_active_lut();
 }
 
+const uint8_t (*oizys_video_active_lut(void))[256] {
+    return g_active_lut;
+}
+
 /* The calibration's own presence, not the composed table's: brightness is not a calibration
    and must not read as one. */
 int oizys_video_has_channel_lut(void) {

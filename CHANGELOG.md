@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Encode on the GPU. Full-screen text changing on both dock heads now takes 9 to 11% of one
+  core at 60 fps and 6 to 7% at the sustained 30 fps, down from 196% and 112%. A still desktop takes
+  under 2%. The wire format is unchanged, and the C encoder takes over if Metal fails.
+- Encode one head while the other head's frame is still being written to USB.
+- Read ScreenCaptureKit's frame metadata without bridging it to Swift dictionaries, which
+  cost 50 to 190 microseconds per frame.
+- Run the refresh clock at 50 Hz instead of 100 Hz. The dock was already being polled about
+  50 times a second, so half the wakeups did nothing.
+- Stop decrypting the dock's trace replies in Production, which cannot log them.
+
 ## 0.4.1
 
 - Open the About panel on first launch when Screen Recording is missing, with a direct button

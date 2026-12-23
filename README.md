@@ -8,8 +8,8 @@ An open userspace driver for the DisplayLink Ridge dock. It presents two 1920×1
 displays to macOS, captures them, and encodes the result as Ridge colour strips over USB
 without loading DisplayLink Manager, vendor libraries, or firmware.
 
-The driver, encoder, transport and recovery supervisor are C. Swift is the glue and
-nothing more: it binds ScreenCaptureKit, `CGVirtualDisplay` and the menu-bar app, and hands
+The driver, transport, recovery supervisor and reference encoder are C. Swift is the glue: it
+binds ScreenCaptureKit, `CGVirtualDisplay`, Metal and the menu-bar app, and hands
 every frame straight to C, which owns queueing, buffer lifetimes, pixel access, encoding
 and all scheduling decisions. The portable debug launcher in `Tools/PortableDebug.m` uses
 Objective-C. The driver does not use Objective-C++.
@@ -563,9 +563,10 @@ to a still desktop.
 
 ## Performance
 
-See [the hardware comparison and recovery report](Documentation/Performance-2026-08-30.md)
-for the current motion workload, CPU/RSS measurements, and physical-test status. The table
-below is an earlier encoder microbenchmark, not an end-to-end latency measurement.
+See [the GPU encoder report](Documentation/Performance-2026-12-21.md) for current CPU and
+frame-rate measurements, and [the hardware comparison and recovery
+report](Documentation/Performance-2026-08-30.md) for the earlier motion workload, RSS and
+physical-test status. The table below is an earlier encoder microbenchmark, not an end-to-end latency measurement.
 
 Earlier measurements used a 1920×1080 desktop with cursor and window damage:
 
@@ -587,12 +588,15 @@ code is the argument for that: the widening subtract in the colour conversion co
 a single `usubl.8h`, fusing three intrinsics the source asks for separately. Hand-written
 assembly would have frozen the worse version and locked the register allocator out.
 
-There is no Metal in the scanout path, measured rather than assumed. Fingerprinting is the
-most GPU-shaped work in the driver — 8 MB in, 16 KB out, unified memory, no upload cost —
-and on an M3 it takes 0.21 ms across the cores. The same job as a compute kernel takes
-0.863 ms, and an empty dispatch round trip costs 0.129 ms before any work happens. The
-encoder is a worse fit again: variable-length bit packing whose output the CPU needs
-straight back.
+Those numbers are for the C encoder, which is now the fallback. Fingerprinting, damage
+planning, encoding and record framing run as Metal compute passes in
+`Sources/OizysPlatform/GpuEncoder.swift`, and the finished frame goes from shared memory to
+USB without the CPU reading a pixel. An earlier version of this section argued against Metal
+because a kernel took longer than NEON did across every core. That compared elapsed time. The
+cores were busy for all of it, and with full-screen motion on both panels they added up to
+more than one whole core. `Tests/test_gpu_encoder.py` holds the two encoders to identical
+bytes. If Metal is missing, fails or stalls, the driver continues with the C encoder. See
+[the measurements](Documentation/Performance-2026-12-21.md).
 
 ## Repository
 
