@@ -85,6 +85,8 @@ class DamageMap(ctypes.Structure):
         ("pending", ctypes.c_uint64 * MAX_STRIPS),
         ("debt", ctypes.c_uint8 * MAX_STRIPS),
         ("keyframe_owed", ctypes.c_uint8),
+        ("repeats_left", ctypes.c_uint8),
+        ("changed", ctypes.c_uint16),
     ]
 
 

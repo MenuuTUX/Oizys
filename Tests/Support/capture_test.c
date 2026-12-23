@@ -3,12 +3,15 @@
 #define oizys_config test_config
 #include "../../Sources/OizysCore/capture_frame.c"
 static int presented, last_pixel;
+static OizysCaptureOutput *disable_during_present;
 static OizysConfig config;
 const OizysConfig *test_config(void) { return &config; }
 static int last_rect_count;
 int test_present(OizysDriver *driver, uint8_t head, const uint8_t *pixels, size_t stride,
                  uint32_t width, uint32_t height, const OizysDirtyRect *rects, int rect_count) {
-    presented++; last_pixel = pixels[0]; last_rect_count = rect_count; return 0;
+    presented++; last_pixel = pixels[0]; last_rect_count = rect_count;
+    if (disable_during_present) oizys_output_disable(disable_during_present);
+    return 0;
 }
 static CMSampleBufferRef sample(uint8_t value) {
     CVPixelBufferRef pixels = NULL;
@@ -72,6 +75,15 @@ int test_capture_queue(void) {
     CFRelease(marked); CFRelease(blind);
     dispatch_resume(worker); dispatch_sync(worker, ^{});
     if (last_rect_count != 0) failure |= 32;
+    dispatch_sync(worker, ^{ oizys_output_repaint(union_output); });
+    if (last_pixel != 14) failure |= 64;
+    disable_during_present = union_output;
+    CMSampleBufferRef final = sample(15);
+    oizys_output_enqueue(union_output, final, 0, 0, NULL, 0);
+    CFRelease(final);
+    dispatch_sync(worker, ^{});
+    disable_during_present = NULL;
+    if (last_pixel != 15 || union_output->last || union_output->pending) failure |= 128;
     oizys_output_destroy(union_output);
 
     dispatch_release(worker); return failure;

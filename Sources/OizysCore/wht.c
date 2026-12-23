@@ -48,10 +48,10 @@ static void ridge_bits_init(RidgeBits *bits, uint8_t *bytes, size_t capacity) {
     bits->overflow = 0;
 }
 
-/* Append `count` low bits of `value`, first-written bit lowest. `count` is at most 32. */
+/* make_symbol leaves every bit above count clear. At most 31 bits are held and
+ * a symbol adds at most 21, so one 32-bit flush always suffices. */
 static inline void ridge_put(RidgeBits *bits, uint32_t value, unsigned count) {
-    uint32_t mask = count >= 32 ? UINT32_MAX : ((1u << count) - 1u);
-    bits->accumulator |= (uint64_t)(value & mask) << bits->held;
+    bits->accumulator |= (uint64_t)value << bits->held;
     bits->held += count;
     if (bits->held >= 32) {
         if (bits->byte_count + 4 > bits->capacity) {
@@ -66,10 +66,6 @@ static inline void ridge_put(RidgeBits *bits, uint32_t value, unsigned count) {
         bits->accumulator >>= 32;
         bits->held -= 32;
     }
-}
-
-static inline void ridge_bit(RidgeBits *bits, unsigned value) {
-    ridge_put(bits, value & 1u, 1);
 }
 
 /* Push the tail out of the register. Padding bits are zero because the accumulator is. */
@@ -109,10 +105,14 @@ static void ridge_bits_flush(RidgeBits *bits) {
 #define OIZYS_CAP_AC_LUMA 9
 #endif
 
-static void ridge_symbol(RidgeBits *bits, int32_t value, unsigned cap) {
+typedef struct {
+    uint32_t word;
+    unsigned count;
+} Symbol;
+
+static inline Symbol make_symbol(int32_t value, unsigned cap) {
     if (value == 0) {
-        ridge_bit(bits, 0);
-        return;
+        return (Symbol){0, 1};
     }
     uint32_t magnitude = (uint32_t)value;
     if (value < 0) {
@@ -139,8 +139,18 @@ static void ridge_symbol(RidgeBits *bits, int32_t value, unsigned cap) {
         count += offset_bits;
     }
     word |= (uint32_t)(value > 0) << count;
-    ridge_put(bits, word, count + 1);
+    return (Symbol){word, count + 1};
 }
+
+static void ridge_symbol(RidgeBits *bits, int32_t value, unsigned cap) {
+    Symbol s = make_symbol(value, cap);
+    ridge_put(bits, s.word, s.count);
+}
+
+/* AC symbols dominate textured frames. Precompute the same saturated codewords
+ * as the scalar writer, keeping luma and chroma ceilings separate. */
+#define AC_MAX ((1 << OIZYS_CAP_AC) - 1)
+static Symbol ac_table[2][2 * AC_MAX + 1];
 
 static size_t ridge_bits_bytes(RidgeBits *bits) {
     ridge_bits_flush(bits);
@@ -175,34 +185,40 @@ static int32_t quantize(unsigned plane, unsigned scan, int32_t value) {
     return (value + bias) >> shift;
 }
 
-/*
- * Derived from kScanIndex, kQuantShift and mixed_band at load time so the inner loop reads
- * one contiguous table per scan position instead of chasing two levels of indirection per
- * coefficient. test_quantizer_tables_match_the_scalar_path checks them against the scalar
- * quantize() above, which stays as the definition of correct.
- */
+/* Quantize in the original 8x8 memory order. Rank is the one-based position
+ * in the wire's alternating AC sequence (63, 1, 62, 2, ...). Zero is reserved
+ * for the DC coefficient and also means there are no significant AC values. */
 static uint8_t kInverseScan[64];   /* scan position -> offset within the 8x8 block */
 static int32_t kNegShift[2][64];   /* negated, because SSHL shifts right on negatives */
 static int32_t kBias[2][64];
 static int32_t kMixedMask[64];     /* all ones where the luma plane truncates positives */
-static uint8_t kScanAt[63];
+static uint8_t kScanAt[64], kOffsetAt[64];
+static uint32_t kRank[64];
 
 __attribute__((constructor)) static void build_scan_tables(void) {
+    for (int i = -AC_MAX; i <= AC_MAX; ++i) {
+        ac_table[0][i + AC_MAX] = make_symbol(i, OIZYS_CAP_AC);
+        ac_table[1][i + AC_MAX] = make_symbol(i, OIZYS_CAP_AC_LUMA);
+    }
     for (unsigned row = 0; row < 8; row++) {
         for (unsigned column = 0; column < 8; column++) {
             kInverseScan[kScanIndex[row][column]] = (uint8_t)(row * 8 + column);
         }
     }
     for (unsigned scan = 0; scan < 64; scan++) {
+        unsigned offset = kInverseScan[scan];
         for (unsigned luma = 0; luma < 2; luma++) {
             unsigned shift = kQuantShift[luma][scan];
-            kNegShift[luma][scan] = -(int32_t)shift;
-            kBias[luma][scan] = (int32_t)(1u << shift) >> 1;
+            kNegShift[luma][offset] = -(int32_t)shift;
+            kBias[luma][offset] = (int32_t)(1u << shift) >> 1;
         }
-        kMixedMask[scan] = mixed_band(scan) ? -1 : 0;
+        kMixedMask[offset] = mixed_band(scan) ? -1 : 0;
     }
     for (unsigned position = 0; position < 63; position++) {
-        kScanAt[position] = (uint8_t)((position & 1) ? (position + 1) / 2 : 63 - position / 2);
+        uint8_t scan = (uint8_t)((position & 1) ? (position + 1) / 2 : 63 - position / 2);
+        kScanAt[position + 1] = scan;
+        kOffsetAt[position + 1] = kInverseScan[scan];
+        kRank[kInverseScan[scan]] = position + 1;
     }
 }
 
@@ -222,28 +238,28 @@ unsigned oizys_scan_index(unsigned row, unsigned column) {
     return (row > 7 || column > 7) ? 0 : kScanIndex[row][column];
 }
 
-/*
- * Quantise one transformed block straight into scan order. Reading through kInverseScan
- * turns the old scatter into a gather, which leaves the shifts, biases and the output all
- * contiguous — the arrangement NEON can actually use.
- */
-static void quantize_block(unsigned plane, const int32_t *transformed, int32_t *out) {
+/* Quantize four contiguous coefficients at once. Mask out zero coefficients
+ * and keep the largest remaining rank, avoiding a second backwards scan. */
+static uint8_t quantize_block(unsigned plane, const int32_t *transformed, int32_t *out) {
     unsigned luma = plane == 2;
     const int32_t *negative_shift = kNegShift[luma];
     const int32_t *bias_table = kBias[luma];
     const int32x4_t zero = vdupq_n_s32(0);
-    for (unsigned scan = 0; scan < 64; scan += 4) {
-        int32x4_t value = {transformed[kInverseScan[scan]], transformed[kInverseScan[scan + 1]],
-                           transformed[kInverseScan[scan + 2]], transformed[kInverseScan[scan + 3]]};
-        int32x4_t bias = vld1q_s32(bias_table + scan);
+    uint32x4_t last = vdupq_n_u32(0);
+    for (unsigned offset = 0; offset < 64; offset += 4) {
+        int32x4_t value = vld1q_s32(transformed + offset);
+        int32x4_t bias = vld1q_s32(bias_table + offset);
         if (luma) {
-            int32x4_t mixed = vld1q_s32(kMixedMask + scan);
+            int32x4_t mixed = vld1q_s32(kMixedMask + offset);
             int32x4_t non_negative = vreinterpretq_s32_u32(vcgeq_s32(value, zero));
             bias = vbicq_s32(bias, vandq_s32(mixed, non_negative));
         }
-        vst1q_s32(out + scan,
-                  vshlq_s32(vaddq_s32(value, bias), vld1q_s32(negative_shift + scan)));
+        int32x4_t q = vshlq_s32(vaddq_s32(value, bias), vld1q_s32(negative_shift + offset));
+        vst1q_s32(out + offset, q);
+        uint32x4_t rank = vandq_u32(vtstq_s32(q, q), vld1q_u32(kRank + offset));
+        last = vmaxq_u32(last, rank);
     }
+    return (uint8_t)vmaxvq_u32(last);
 }
 
 /*
@@ -261,13 +277,17 @@ int oizys_encode_selftest(int32_t (*generate)(void *context, unsigned index), vo
             transformed[i] = generate ? generate(context, i) : (int32_t)(i * 977) - 32768;
         }
         for (unsigned plane = 0; plane < 3; plane++) {
-            quantize_block(plane, transformed, vector_result);
+            uint8_t last = quantize_block(plane, transformed, vector_result);
+            unsigned expected_last = 0;
             for (unsigned scan = 0; scan < 64; scan++) {
                 int32_t expected = quantize(plane, scan, transformed[kInverseScan[scan]]);
-                if (vector_result[scan] != expected) {
+                if (vector_result[kInverseScan[scan]] != expected) {
                     mismatches++;
                 }
+                unsigned rank = scan < 32 ? 2 * scan : 2 * (63 - scan) + 1;
+                if (expected && rank > expected_last) expected_last = rank;
             }
+            if (last != expected_last) mismatches++;
         }
     }
     return mismatches;
@@ -276,18 +296,6 @@ int oizys_encode_selftest(int32_t (*generate)(void *context, unsigned index), vo
 /* Test seam: the scan tables the vector path depends on. */
 unsigned oizys_inverse_scan(unsigned scan) {
     return scan < 64 ? kInverseScan[scan] : 0;
-}
-
-/* Scan of the highest-numbered position still carrying a coefficient, 0 if the block is
-   flat. Walking down and stopping beats the old always-63-iteration sweep. */
-static unsigned last_significant(const int32_t *coefficients) {
-    for (int position = 62; position >= 0; position--) {
-        unsigned scan = kScanAt[position];
-        if (coefficients[scan]) {
-            return scan;
-        }
-    }
-    return 0;
 }
 
 static void haar_pyramid(int32_t values[64]) {
@@ -317,12 +325,17 @@ static void haar_pyramid(int32_t values[64]) {
     }
 }
 
-static unsigned scan_at(unsigned position) {
-    return (position & 1) ? (position + 1) / 2 : 63 - position / 2;
-}
-
 static void put_u16le(uint8_t *bytes, uint16_t value) {
     memcpy(bytes, &value, sizeof(value));
+}
+
+static inline int uniform_plane(const int32_t *samples) {
+    int32x4_t first = vdupq_n_s32(samples[0]);
+    int32x4_t different = vdupq_n_s32(0);
+    for (unsigned i = 0; i < 64; i += 4) {
+        different = vorrq_s32(different, veorq_s32(vld1q_s32(samples + i), first));
+    }
+    return vmaxvq_u32(vreinterpretq_u32_s32(different)) == 0;
 }
 
 size_t oizys_video_colour_strip_planes(uint8_t *out, size_t capacity, uint16_t x, uint16_t y,
@@ -331,28 +344,35 @@ size_t oizys_video_colour_strip_planes(uint8_t *out, size_t capacity, uint16_t x
         return 0;
     }
 
-    /* No clearing pass: quantize_block writes all 64 entries of every block and plane, and
-       last[] is assigned for each of them, so a memset here was 12 KB of stores per strip
-       that the loop immediately overwrote. */
+    /* A constant plane has only a DC coefficient, the sum of all 64 samples.
+       This is common even over detailed text, where both colour differences are flat.
+       last == 0 prevents the writer from reading any uninitialized AC coefficients. */
     int32_t coefficients[16][3][64];
     uint8_t last[16][3];
     for (unsigned block = 0; block < 16; block++) {
         for (unsigned plane = 0; plane < 3; plane++) {
+            const int32_t *samples = planes + (block * 3 + plane) * 64;
+            if (uniform_plane(samples)) {
+                coefficients[block][plane][0] = quantize(plane, 0, samples[0] * 64);
+                last[block][plane] = 0;
+                continue;
+            }
             int32_t transformed[64];
-            memcpy(transformed, planes + (block * 3 + plane) * 64, sizeof(transformed));
+            memcpy(transformed, samples, sizeof(transformed));
             OIZYS_PROFILE_BEGIN(haar, OIZYS_ZONE_HAAR);
             haar_pyramid(transformed);
             OIZYS_PROFILE_END(haar, OIZYS_ZONE_HAAR);
             OIZYS_PROFILE_BEGIN(quant, OIZYS_ZONE_QUANTIZE);
-            quantize_block(plane, transformed, coefficients[block][plane]);
-            last[block][plane] = (uint8_t)last_significant(coefficients[block][plane]);
+            last[block][plane] = quantize_block(plane, transformed, coefficients[block][plane]);
             OIZYS_PROFILE_END(quant, OIZYS_ZONE_QUANTIZE);
         }
     }
 
     OIZYS_PROFILE_BEGIN(entropy, OIZYS_ZONE_ENTROPY);
-    uint8_t main_bytes[4096];
-    uint8_t row_bytes[2][16384];
+    /* 48 sync/DC pairs at most 15 + 21 bits each, then 24 planes per row
+       with at most 63 AC symbols of 21 bits each (216 and 3969 bytes). */
+    uint8_t main_bytes[256];
+    uint8_t row_bytes[2][4096];
     RidgeBits main;
     RidgeBits rows[2];
     ridge_bits_init(&main, main_bytes, sizeof(main_bytes));
@@ -361,7 +381,7 @@ size_t oizys_video_colour_strip_planes(uint8_t *out, size_t capacity, uint16_t x
 
     for (unsigned block = 0; block < 16; block++) {
         for (unsigned plane = 0; plane < 3; plane++) {
-            int value = last[block][plane];
+            int value = kScanAt[last[block][plane]];
             if (plane == 2) {
                 value -= 32;
             } else if (value >= 32) {
@@ -386,13 +406,12 @@ size_t oizys_video_colour_strip_planes(uint8_t *out, size_t capacity, uint16_t x
             if (last[block][plane] == 0) {
                 continue;
             }
-            unsigned cap = plane == 2 ? OIZYS_CAP_AC_LUMA : OIZYS_CAP_AC;
-            for (unsigned position = 0; position < 63; position++) {
-                unsigned scan = scan_at(position);
-                ridge_symbol(row, coefficients[block][plane][scan], cap);
-                if (scan == last[block][plane]) {
-                    break;
-                }
+            const Symbol *table = ac_table[plane == 2] + AC_MAX;
+            for (unsigned position = 1; position <= last[block][plane]; position++) {
+                int32_t value = coefficients[block][plane][kOffsetAt[position]];
+                int index = value > AC_MAX ? AC_MAX : value < -AC_MAX ? -AC_MAX : value;
+                Symbol symbol = table[index];
+                ridge_put(row, symbol.word, symbol.count);
             }
         }
     }

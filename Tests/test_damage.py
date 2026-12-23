@@ -128,6 +128,43 @@ def test_a_still_surface_eventually_owes_nothing():
     assert count == 0, f"an unchanged surface still owed {count} strips"
 
 
+@pytest.mark.parametrize("width,height", [(64, 16), (64, 8), (63, 15), (1, 1)])
+def test_fingerprint_covers_every_byte_and_ignores_stride_padding(width, height):
+    ledger = Ledger(width, height)
+    stride = width * 4 + 13
+    surface = core.buffer(stride * height)
+
+    def fingerprint():
+        core.lib.oizys_damage_update(ctypes.byref(ledger.map), surface, stride, ledger.strips, 1)
+        return ledger.map.hashes[0]
+
+    base = fingerprint()
+    seen = {base}
+    for row in range(height):
+        for byte in range(width * 4):
+            index = row * stride + byte
+            surface[index] = 1
+            changed = fingerprint()
+            assert changed not in seen, (row, byte)
+            seen.add(changed)
+            surface[index] = 0
+        surface[row * stride + width * 4] = 255
+    assert fingerprint() == base
+
+
+def test_repeated_pixel_patterns_do_not_cancel():
+    ledger = Ledger(64, 16)
+    patterns = [bytes([v]) * 4096 for v in range(256)]
+    patterns += [(bytes([0, 0, 0, 255]) * i + bytes([255, 255, 255, 255]) * (16 - i)) * 64
+                 for i in range(1, 16)]
+    hashes = set()
+    for pixels in patterns:
+        core.lib.oizys_damage_update(ctypes.byref(ledger.map), core.as_u8(pixels), 256,
+                                     ledger.strips, 1)
+        hashes.add(ledger.map.hashes[0])
+    assert len(hashes) == len(patterns)
+
+
 @given(st.integers(0, WIDTH - 1), st.integers(0, HEIGHT - 1))
 @settings(max_examples=40, deadline=None)
 def test_one_pixel_charges_exactly_its_macro_tile(x, y):

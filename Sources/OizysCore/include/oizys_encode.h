@@ -51,6 +51,8 @@ typedef struct {
     uint64_t pending[OIZYS_MAX_STRIPS];
     uint8_t debt[OIZYS_MAX_STRIPS];
     uint8_t keyframe_owed;
+    uint8_t repeats_left;  /* maximum debt, so a quiet timer tick skips the grid */
+    uint16_t changed;      /* actual changes in the plan, excluding neighbouring strips and repeats */
 } OizysDamageMap;
 
 void oizys_damage_init(OizysDamageMap *map, uint32_t width, uint32_t height);

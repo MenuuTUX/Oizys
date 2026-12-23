@@ -152,8 +152,8 @@ int oizys_driver_head_needs_recode(const OizysDriver *driver, uint8_t head);
 /* Seconds since anything on this head last changed, 0 before the first frame. */
 int oizys_driver_head_idle_seconds(const OizysDriver *driver, uint8_t head);
 
-/* The capture rate this session should be asking for now: capture.fps normally, and
- * power.idle_fps once every active head has been still for power.idle_after_s. */
+/* Each capture stream follows its own activity. The session target is the fastest one. */
+int oizys_driver_head_capture_fps(const OizysDriver *driver, uint8_t head);
 int oizys_driver_capture_fps_target(const OizysDriver *driver);
 /* Run the control session's own clocks: a 13 ms status poll and a 3 s heartbeat. These
  * are independent of whether any pixels moved. Call it often; it rate-limits itself. */

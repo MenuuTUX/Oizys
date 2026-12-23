@@ -243,12 +243,23 @@ item is drawn on and closes
 as soon as anything else takes focus. Right-clicking gives a plain menu instead, for when a
 panel is the wrong shape for the job.
 
+In the installed app, **Pause** releases the dock displays and leaves the menu available.
+Windows may move to the remaining screens. **Resume** starts the dock again. Pausing lasts
+until you resume or quit the app.
+
+For a classroom projector on a standard USB-C to HDMI adapter, connect it directly to the
+Mac. Right-click Oizys and choose **Open Displays settings…** to mirror the built-in screen.
+Oizys only starts its display driver for the supported Ridge dock. If the projector does
+not appear, hold Option in Displays and click **Detect Displays**. Check the room's input
+selection and the adapter if it still does not appear.
+
 **Open Oizys…** opens the full window, which is organised as:
 
 | Section | What is there |
 | --- | --- |
 | Overview | connection state, repair action, both head states, arrangement map, and USB warnings |
-| Displays | display mode, picture brightness and contrast, per-head keep-awake and blanking, Sidecar, and shared power settings |
+| Displays | display mode, picture brightness and contrast, per-head keep-awake and blanking, and Sidecar |
+| Performance | adaptive capture, frame rate limits, idle delay, and macOS display sleep |
 | Arrangement | positions, primary display, mirroring, and display-mode preservation |
 | Colour | guided iPhone comparison, cancellation, stored-correction clear, and undo of the latest calibration |
 | Diagnostics | connection observations, a local report export, and USB link details |
@@ -311,7 +322,7 @@ effect without a restart.
 
 Two different clocks put a panel to sleep, and they fail differently. macOS has one
 display-sleep timer covering every screen, so if both monitors sleep together at the same
-interval, that is the one to change. Displays → Shared power settings links to it.
+interval, that is the one to change. Performance → Display sleep links to it.
 
 A monitor also sleeps on its own when its input stops changing, and every model has its own
 patience. Panels sleeping at *different* times — one after four minutes, one straight away —
@@ -328,25 +339,24 @@ oizys config set head.right.standby_min 4    # let this one go black after 4 min
 `keepalive_s` repaints the cached image, which costs no capture and no encoding because the
 strips are already encoded. `standby_min` blanks the head instead of tearing it down: a
 deactivated head stops being a display and moves every window on it, while black pixels leave
-the display in place, so the next frame wakes it and the layout never moved.
+the display in place. A change to the desktop wakes it. Identical frames leave it blank.
 
 ### Power saving
 
-`power.saving` lowers the capture rate to `power.idle_fps` once every active head has been
-still for `power.idle_after_s`. Capture, encoding and USB all scale with frame rate and a
-still desktop has nothing to send at any rate, so this costs nothing and the first change
-restores full speed. On by default.
+**Performance → Adapt to each display** (`power.saving`) is on by default. Each display
+responds to its own pixel changes, so scrolling on one screen lets the other stay idle.
+The dock continues to output 60 Hz at every capture rate.
 
-It also follows content. While under 15% of the strips are changing (typing, a streaming
-terminal, a spinner) capture runs at `power.light_fps`, 30 by default, and large motion such
-as scrolling, dragging or video runs at `capture.fps`. Set `power.light_fps` to `capture.fps`
-or higher to turn that off.
+| Activity | Default capture limit | Setting |
+| --- | ---: | --- |
+| Scrolling, dragging, or other large changes | 60 fps | `capture.fps` |
+| Typing and small changes | 30 fps | `power.light_fps` |
+| Large changes sustained for 8 seconds | 30 fps | `power.video_fps` |
+| Still for 20 seconds (`power.idle_after_s`) | 10 fps | `power.idle_fps` |
 
-Large motion that lasts more than 8 seconds is treated as video and captured at
-`power.video_fps`, 30 by default, which halves the work for a 60 fps source. A scroll or a
-window drag ends well before that and keeps the full rate, and so does any head that is
-still scrolling while another plays video. Set `power.video_fps` to `capture.fps` or higher
-to keep video at full rate.
+**Maximum** caps all four rates. Lower it to 30 fps to reduce work during motion.
+For smoother video, set both Maximum and Sustained motion to 60 fps. A lower idle
+rate may delay the first visible change when you return to a screen.
 
 ### When the main display gets smaller
 

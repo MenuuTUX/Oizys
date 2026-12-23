@@ -79,7 +79,7 @@ struct MenuPopover: View {
                             HStack(spacing: 6) {
                                 StatusDot(health: model.health)
                                 Text(model.dockPresent && !model.screenRecordingGranted
-                                     ? "Permission needed" : model.running ? "Service active" : "Stopped")
+                                     ? "Permission needed" : model.paused ? "Paused" : model.running ? "Active" : "Stopped")
                             }
                         }
                     }
@@ -108,7 +108,6 @@ struct MenuPopover: View {
         }
         .frame(width: 330)
         .background(.regularMaterial)
-        .onAppear { model.refresh() }
     }
 }
 
@@ -153,7 +152,7 @@ private struct MenuBarSection: View {
 
 enum Panel: String, CaseIterable, Identifiable {
     case overview = "Overview", displays = "Displays", arrangement = "Arrangement"
-    case calibrate = "Colour", diagnostics = "Diagnostics", settings = "Settings"
+    case calibrate = "Colour", performance = "Performance", diagnostics = "Diagnostics", settings = "Settings"
     var id: String { rawValue }
 }
 
@@ -191,7 +190,6 @@ struct MenuWindow: View {
             }
         }
         .frame(minWidth: 720, minHeight: 480)
-        .onAppear { model.refresh(); model.refreshSlowly() }
     }
 }
 
@@ -206,6 +204,7 @@ struct PanelBody: View {
             case .displays: DisplaysPanel(model: model)
             case .arrangement: ArrangementPanel(model: model)
             case .calibrate: ColourPanel(model: model)
+            case .performance: PowerPanel(model: model)
             case .diagnostics:
                 ConnectionPanel(model: model)
                 PortsPanel(model: model)
@@ -246,8 +245,11 @@ private struct ConnectionPanel: View {
                         disabled: !model.primaryActionEnabled, prominent: true) {
                 model.performPrimaryAction()
             }
-            if model.running && model.primaryActionTitle != "Stop" {
-                QuietButton(title: "Stop", disabled: model.serviceBusy) { model.stop() }
+            if model.running && !model.paused && model.primaryActionTitle != model.stopTitle {
+                QuietButton(title: model.stopTitle, disabled: model.serviceBusy) { model.stop() }
+            }
+            if model.dockCount == 0 && !model.screenRecordingGranted {
+                QuietButton(title: "Displays…") { DisplaySettings.openDisplaysSettings() }
             }
             QuietButton(title: "Check again") { model.refresh(); model.refreshSlowly() }
             QuietButton(title: "Export report…") { model.exportReport() }
@@ -272,12 +274,13 @@ private struct OverviewPanel: View {
         SectionLabel(text: "Dock displays")
         ForEach([0, 1], id: \.self) { head in
             let display = model.displays.first { $0.head == head }
-            let forwarding = model.screenRecordingGranted && model.running
+            let enabled = model.configuredHeads & (1 << head) != 0
+            let forwarding = !model.paused && model.screenRecordingGranted && model.running
                 && model.supervisorStatus?.phase == .forwarding
                 && ((model.supervisorStatus?.headMask ?? 0) & (1 << head)) != 0 && display != nil
             Row(label: head == 0 ? "Left dock display" : "Right dock display",
-                detail: display?.geometry ?? "Not online") {
-                Text(forwarding ? "Forwarding" : "Unavailable")
+                detail: display?.geometry ?? (enabled ? "Not online" : nil)) {
+                Text(forwarding ? "Forwarding" : !enabled ? "Disabled" : model.paused ? "Paused" : "Unavailable")
             }
         }
         SectionLabel(text: "Arrangement")
@@ -345,7 +348,6 @@ private struct DisplaysPanel: View {
         }
         NightShiftRows()
         DisclosureGroup("iPad and Sidecar") { SidecarPanel(model: model) }.padding(.top, 14)
-        DisclosureGroup("Shared power settings") { PowerPanel(model: model) }.padding(.top, 14)
 
         SectionLabel(text: "What macOS keeps to itself")
         Text("HDR, Presets, True Tone and the display colour profile have no route out of "
@@ -678,45 +680,56 @@ private struct BrightnessRow: View {
 private struct PowerPanel: View {
     @ObservedObject var model: OizysModel
 
-    var body: some View {
-        SectionLabel(text: "System")
-        Row(label: "macOS display sleep",
-            detail: "One timer for every screen; macOS exposes no per-monitor setting.") {
-            HStack(spacing: 8) {
-                Text(model.displaySleepMinutes > 0 ? "\(model.displaySleepMinutes) min" : "Never")
-                QuietButton(title: "Change…") { model.openDisplaySleepSettings() }
-            }
+    private func rate(_ label: String, _ detail: String, key: String,
+                      fallback: String, choices: [String]) -> some View {
+        Row(label: label, detail: detail) {
+            SegmentedChoice(options: choices.map { ($0, $0) },
+                            selection: Binding(get: { model.setting(key, fallback) },
+                                               set: { model.set(key, $0) }),
+                            label: label + " in frames per second")
         }
+    }
 
-        SectionLabel(text: "Power saving")
-        Row(label: "Lower the frame rate when idle",
-            detail: "Capture, encoding and USB all scale with it, and a still desktop has "
-                    + "nothing to send at any rate. The first change restores full speed.") {
-            QuietSwitch(isOn: Binding(
-                get: { model.setting("power.saving", "true") == "true" },
-                set: { model.set("power.saving", $0 ? "true" : "false") }),
-                          label: "Lower the frame rate when idle")
+    var body: some View {
+        SectionLabel(text: "Capture rate", trailing: "frames per second")
+        let adaptive = model.setting("power.saving", "true") == "true"
+        Row(label: "Adapt to each display",
+            detail: "Slow down a quiet screen while the other stays responsive.") {
+            QuietSwitch(isOn: Binding(get: { adaptive },
+                                     set: { model.set("power.saving", $0 ? "true" : "false") }),
+                        label: "Adapt to each display")
         }
-        if model.setting("power.saving", "true") == "true" {
-            Row(label: "Idle frame rate") {
-                SegmentedChoice(options: [("5", "5"), ("10", "10"), ("15", "15"), ("30", "30")],
-                                selection: Binding(get: { model.setting("power.idle_fps", "10") },
-                                                   set: { model.set("power.idle_fps", $0) }),
-                                label: "Idle frame rate")
-            }
+        rate("Maximum", adaptive ? "Used for scrolling and dragging." : "Applies to both displays at all times.",
+             key: "capture.fps", fallback: "60", choices: ["24", "30", "45", "60"])
+        if adaptive {
+            rate("Light activity", "Typing, menus and small updates.",
+                 key: "power.light_fps", fallback: "30", choices: ["15", "24", "30", "60"])
+            rate("Sustained motion", "After 8 seconds of large changes, like video.",
+                 key: "power.video_fps", fallback: "30", choices: ["24", "30", "45", "60"])
+            rate("Idle", "Lower rates can delay the first change.",
+                 key: "power.idle_fps", fallback: "10", choices: ["5", "10", "15", "30"])
             Row(label: "Idle after") {
-                SegmentedChoice(options: [("10s", "10"), ("20s", "20"), ("60s", "60"), ("5m", "300")],
+                SegmentedChoice(options: [("5s", "5"), ("10s", "10"), ("20s", "20"), ("1m", "60")],
                                 selection: Binding(get: { model.setting("power.idle_after_s", "20") },
                                                    set: { model.set("power.idle_after_s", $0) }),
                                 label: "Idle after")
             }
         }
-        Text("Everything here is re-read by a running driver within a second. Nothing needs a restart.")
-            .font(.caption).foregroundStyle(Ink.faint).padding(.top, 8)
-        DisclosureGroup("Why a monitor sleeps") {
-            Text("macOS has one display-sleep timer for all screens. Each monitor can also sleep when its input stops changing. Use the per-display Keep awake control for a monitor that sleeps too soon, or Blank when idle to darken one monitor without removing its desktop.")
-                .font(.callout).foregroundStyle(Ink.secondary).padding(.top, 6)
-        }.padding(.top, 10)
+        Text("Lower the maximum to 30 fps to reduce CPU use, or choose 60 for smoother motion. "
+             + "The maximum caps all capture rates. The monitors stay at 60 Hz.")
+            .font(.callout).foregroundStyle(Ink.secondary).padding(.top, 10)
+        if !model.lastMessage.isEmpty {
+            Text(model.lastMessage).font(.caption).foregroundStyle(Ink.secondary).padding(.top, 6)
+        }
+        SectionLabel(text: "Display sleep")
+        Row(label: "macOS display sleep", detail: "Applies to all screens.") {
+            HStack(spacing: 8) {
+                Text(model.displaySleepMinutes > 0 ? "\(model.displaySleepMinutes) min" : "Never")
+                QuietButton(title: "Change…") { model.openDisplaySleepSettings() }
+            }
+        }
+        Text("To keep one monitor awake or blank it when idle, open Displays.")
+            .font(.caption).foregroundStyle(Ink.secondary).padding(.top, 8)
     }
 }
 

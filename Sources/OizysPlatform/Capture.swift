@@ -7,15 +7,41 @@ import CoreVideo
 // access, encoding, transport, telemetry and all frame scheduling decisions.
 private final class CaptureDelegate: NSObject, SCStreamOutput, SCStreamDelegate {
     let output: OpaquePointer
-    init?(_ driver: OpaquePointer, _ head: UInt8, _ queue: DispatchQueue) {
+    private let worker: DispatchQueue
+    private let configuration: SCStreamConfiguration
+    private var appliedFPS: Int32
+    private var updating = false
+
+    init?(_ driver: OpaquePointer, _ head: UInt8, _ queue: DispatchQueue,
+          _ configuration: SCStreamConfiguration) {
         guard let output = oizys_output_create(driver, head, queue) else { return nil }
         self.output = output
+        worker = queue
+        self.configuration = configuration
+        appliedFPS = configuration.minimumFrameInterval.timescale
     }
+
+    // The serial worker owns the rate. Wait for an update to finish before mutating
+    // this configuration again, then let the next clock tick pick up the latest target.
+    func applyFrameRate(_ fps: Int32, to stream: SCStream) {
+        guard fps > 0, fps != appliedFPS, !updating else { return }
+        updating = true
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: fps)
+        stream.updateConfiguration(configuration) { [weak self] error in
+            let success = error == nil
+            self?.worker.asyncAfter(deadline: .now() + (success ? 0 : 1)) { [weak self] in
+                if success { self?.appliedFPS = fps }
+                self?.updating = false
+            }
+        }
+    }
+
     deinit { oizys_output_destroy(output) }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let first = attachments.first, let status = first[.status] as? NSNumber else { return }
+              let first = attachments.first, let status = first[.status] as? NSNumber,
+              status.intValue == SCFrameStatus.complete.rawValue else { return }
         let displayed = (first[.displayTime] as? NSNumber)?.uint64Value ?? 0
         let rects = dirtyRects(first)
         rects.withUnsafeBufferPointer {
@@ -77,7 +103,7 @@ private final class Capture {
     let count: Int
     let worker = DispatchQueue(label: "org.oizys.capture.serial", qos: .userInteractive)
     let ingest = DispatchQueue(label: "org.oizys.capture.ingest", qos: .userInteractive)
-    var streams: [SCStream] = []
+    var streams: [Int: SCStream] = [:]
     var outputs: [Int: CaptureDelegate] = [:]
     #if !OIZYS_PRODUCTION
     var displayIDs: [Int: UInt32] = [:]
@@ -85,35 +111,7 @@ private final class Capture {
     var lastReport = ProcessInfo.processInfo.systemUptime
     #endif
     var timer: DispatchSourceTimer?
-    /// Streams and their live configuration, so power saving can lower the frame rate the
-    /// window server is asked for instead of throwing away frames after it has made them.
-    var configurations: [SCStreamConfiguration] = []
-    var appliedFPS: Int32 = 0
-    var rateUpdateGeneration = 0
     init(_ count: Int) { self.count = count }
-    /// Ask the window server for a different rate, and only when it actually changed. The
-    /// call is asynchronous and cheap, but issuing it a hundred times a second would not be.
-    func applyFrameRate(_ fps: Int32) {
-        guard fps > 0, fps != appliedFPS else { return }
-        appliedFPS = fps
-        rateUpdateGeneration += 1
-        let generation = rateUpdateGeneration
-        for (index, stream) in streams.enumerated() where index < configurations.count {
-            let configuration = configurations[index]
-            configuration.minimumFrameInterval = CMTime(value: 1, timescale: fps)
-            stream.updateConfiguration(configuration) { [weak self] error in
-                guard let self, error != nil else { return }
-                // Retry a failed update at most once a second, not on every clock tick.
-                self.worker.asyncAfter(deadline: .now() + 1) {
-                    // A failure from an older request must not invalidate a newer request
-                    // that happened to select the same rate again.
-                    if self.rateUpdateGeneration == generation, self.appliedFPS == fps {
-                        self.appliedFPS = 0
-                    }
-                }
-            }
-        }
-    }
 
     func stop() {
         timer?.cancel(); timer = nil
@@ -123,11 +121,11 @@ private final class Capture {
         ingest.sync {}
         worker.sync {}
         guard !streams.isEmpty else {
-            streams.removeAll(); outputs.removeAll(); configurations.removeAll()
+            streams.removeAll(); outputs.removeAll()
             return
         }
         let stopped = DispatchGroup()
-        for stream in streams {
+        for stream in streams.values {
             stopped.enter()
             stream.stopCapture { _ in stopped.leave() }
         }
@@ -136,7 +134,7 @@ private final class Capture {
         // cannot touch the driver. The closure retains self until it is safe to release them.
         stopped.notify(queue: ingest) { [self] in
             worker.sync {}
-            streams.removeAll(); outputs.removeAll(); configurations.removeAll()
+            streams.removeAll(); outputs.removeAll()
         }
     }
 }
@@ -180,7 +178,6 @@ func captureStart(_ ids: UnsafePointer<UInt32>?, _ count: Int32, _ driver: Opaqu
     }
     let capture = Capture(Int(count))
     let config = oizys_config()!.pointee
-    capture.appliedFPS = config.capture_fps
     for head in 0..<Int(count) where ids[head] != 0 {
         guard let display = content.displays.first(where: { $0.displayID == ids[head] }),
               display.width == 1920, display.height == 1080 else {
@@ -192,13 +189,12 @@ func captureStart(_ ids: UnsafePointer<UInt32>?, _ count: Int32, _ driver: Opaqu
         configuration.queueDepth = Int(config.capture_queue_depth)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.showsCursor = true; configuration.capturesAudio = false
-        guard let delegate = CaptureDelegate(driver, UInt8(head), capture.worker) else {
+        guard let delegate = CaptureDelegate(driver, UInt8(head), capture.worker, configuration) else {
             fail("Could not allocate capture state"); capture.stop(); return nil
         }
         let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []),
                               configuration: configuration, delegate: delegate)
-        capture.outputs[head] = delegate; capture.streams.append(stream)
-        capture.configurations.append(configuration)
+        capture.outputs[head] = delegate; capture.streams[head] = stream
         #if !OIZYS_PRODUCTION
         capture.displayIDs[head] = ids[head]
         #endif
@@ -225,8 +221,9 @@ func captureClock(_ raw: UnsafeMutableRawPointer?, _ driver: OpaquePointer?, _ h
             return
         }
         for head in 0..<min(Int(heads), capture.count) {
-            guard let output = capture.outputs[head], oizys_driver_head_is_armed(driver, UInt8(head)) != 0
-            else { continue }
+            guard let output = capture.outputs[head], let stream = capture.streams[head],
+                  oizys_driver_head_is_armed(driver, UInt8(head)) != 0 else { continue }
+            output.applyFrameRate(oizys_driver_head_capture_fps(driver, UInt8(head)), to: stream)
             // Brightness, contrast or a calibration moved, so every cached strip body is
             // stale. Only real pixels can be re-encoded at the new setting, and a still
             // desktop produces no frames of its own, so the last one is presented again.
@@ -237,7 +234,6 @@ func captureClock(_ raw: UnsafeMutableRawPointer?, _ driver: OpaquePointer?, _ h
             guard oizys_output_needs_refresh(output.output) != 0 else { continue }
             if oizys_driver_refresh_head(driver, UInt8(head)) < 0 { oizys_output_fail(output.output, "cached desktop refresh failed") }
         }
-        capture.applyFrameRate(oizys_driver_capture_fps_target(driver))
     }
     capture.timer = timer; timer.resume()
 }

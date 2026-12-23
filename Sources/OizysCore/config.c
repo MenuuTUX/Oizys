@@ -74,17 +74,11 @@ static const Field FIELDS[] = {
     F("head.right.keepalive_s", FIELD_INT, head_keepalive_s[1], "0", 0, 600),
     F("head.left.standby_min", FIELD_INT, head_standby_min[0], "0", 0, 240),
     F("head.right.standby_min", FIELD_INT, head_standby_min[1], "0", 0, 240),
-    /* Capture, encode and USB all scale with frame rate, so the cheapest thing an idle
-     * desktop can do is ask for fewer frames. Nothing is lost: a still desktop has nothing
-     * to send either way, and the first change restores the full rate. */
+    /* Each head follows its own activity, capped by capture.fps. */
     F("power.saving", FIELD_BOOL, power_saving, "true", 0, 1),
-    /* Content-aware rate: while only a small part of the screen is changing (typing, a
-     * streaming terminal, a spinner) 30 looks the same as 60 and costs half. Large motion
-     * keeps capture.fps. A value at or above capture.fps turns this off. */
+    /* Typing, menus and small updates. */
     F("power.light_fps", FIELD_INT, power_light_fps, "30", 1, 240),
-    /* Sustained large motion, i.e. video: after 8 s of it, a 60 fps source looks the same at
-     * 30 and costs half. A scroll or drag is over long before that. At or above capture.fps
-     * this is off. */
+    /* Sustained large motion, such as video, after eight seconds. */
     F("power.video_fps", FIELD_INT, power_video_fps, "30", 1, 240),
     F("power.idle_fps", FIELD_INT, power_idle_fps, "10", 1, 240),
     F("power.idle_after_s", FIELD_INT, power_idle_after_s, "20", 1, 600),

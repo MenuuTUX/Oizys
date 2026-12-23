@@ -27,7 +27,7 @@ typedef struct {
 OizysVirtualDisplay *oizys_virtual_display_create(const OizysVirtualDisplayDesc *desc);
 uint32_t oizys_virtual_display_id(const OizysVirtualDisplay *display);
 void oizys_virtual_display_destroy(OizysVirtualDisplay *display);
-/* Break any mirror set the heads were folded into and seat them in a left-to-right run.
+/* Give each head its own framebuffer and preserve native displays mirroring a head.
  * A layout the user has already arranged themselves is left alone. With a single head and
  * a natively attached external display present, the head is seated beside that display
  * rather than above the main one. */
@@ -48,7 +48,7 @@ void oizys_displays_watch(const uint32_t *ids, int count, uint32_t width, uint32
  * one framebuffer to the window server, and ScreenCaptureKit will hand back the other
  * display's desktop for a stream opened on this one. */
 int oizys_display_unit_is_shared(uint32_t id);
-/* Record every display's origin, mode and mirror relationship, and put them all back. Creating
+/* Record non-dock displays and restore them without overriding active native mirrors. Creating
  * a virtual display makes macOS re-lay-out the desktop and move displays that have nothing to
  * do with the dock. */
 void oizys_displays_snapshot(void);

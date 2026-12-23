@@ -125,10 +125,10 @@ struct OizysDriver {
         size_t length;
     } recent_video[OIZYS_DL3_MAX_HEADS][8];
     unsigned recent_next[OIZYS_DL3_MAX_HEADS];
-    /* One wire buffer per head, kept across frames. A fresh 512 KB allocation per frame
-       is mapped and zero-filled by the kernel every time, at up to 120 frames a second. */
-    uint8_t *stream_bytes[OIZYS_DL3_MAX_HEADS];
-    size_t stream_capacity[OIZYS_DL3_MAX_HEADS];
+    /* Both heads submit synchronously on the same serial queue. The next frame
+       can reuse this storage as soon as the previous USB write returns. */
+    uint8_t *stream_bytes;
+    size_t stream_capacity;
     /* When the capture worker last ran the control clock. Written on that queue, read from
        the main-queue watchdog, so a hung worker stops the supervisor heartbeat. */
     _Atomic uint64_t serviced_ns;
@@ -1761,7 +1761,9 @@ static int refresh_strip_bodies(OizysDriver *driver, uint8_t head, const uint8_t
                                 const OizysStrip *strips, int count) {
     const OizysDamageMap *map = &driver->damage[head];
     OIZYS_PROFILE_BEGIN(encode, OIZYS_ZONE_ENCODE_STRIPS);
-    if (count < oizys_config()->encode_parallel_threshold) {
+    /* An owed tile can be almost entirely cached, especially during repeats. */
+    int work = driver->recode[head] ? count : map->changed;
+    if (work < oizys_config()->encode_parallel_threshold) {
         for (int i = 0; i < count; i++) {
             if (encode_strip_body(driver, head, map, bgra, stride, width, height, strips[i]) < 0) {
                 OIZYS_PROFILE_END(encode, OIZYS_ZONE_ENCODE_STRIPS);
@@ -1794,7 +1796,7 @@ static int submit_strip_frame(OizysDriver *driver, uint8_t head, const OizysStri
                               int count, int presentations) {
     OIZYS_PROFILE_BEGIN(submit, OIZYS_ZONE_SUBMIT);
     driver->last_video_ns[head] = monotonic_ns();
-    ByteBuffer stream = {driver->stream_bytes[head], 0, driver->stream_capacity[head]};
+    ByteBuffer stream = {driver->stream_bytes, 0, driver->stream_capacity};
     if (!stream.bytes && buffer_init(&stream, 512 * 1024) < 0) {
         OIZYS_PROFILE_END(submit, OIZYS_ZONE_SUBMIT);
         return -1;
@@ -1807,13 +1809,13 @@ static int submit_strip_frame(OizysDriver *driver, uint8_t head, const OizysStri
         rc = buffer_append(&stream, trailer, sizeof(trailer));
     }
     for (int copy = 0; rc == 0 && copy < presentations; copy++) {
-        make_frame_trailer(stream.bytes + body_len, head, driver->frame_seq[head]);
+        if (copy) make_frame_trailer(stream.bytes + body_len, head, driver->frame_seq[head]);
         rc = submit_video(driver, head, &stream);
         driver->frame_seq[head]++;
     }
     /* Keep whatever capacity the frame grew to; the buffer is reused, not freed. */
-    driver->stream_bytes[head] = stream.bytes;
-    driver->stream_capacity[head] = stream.capacity;
+    driver->stream_bytes = stream.bytes;
+    driver->stream_capacity = stream.capacity;
     OIZYS_PROFILE_END(submit, OIZYS_ZONE_SUBMIT);
     return rc;
 }
@@ -1858,25 +1860,9 @@ static void reload_corrections(OizysDriver *driver) {
     }
 }
 
-/* Install this head's tables, or clear them, before any of its strips are converted. */
-static void install_head_lut(OizysDriver *driver, uint8_t head) {
-    reload_corrections(driver);
-    oizys_video_set_channel_lut(driver->cal_active[head] ? driver->cal_table[head] : NULL);
-}
-
-/*
- * This head's brightness, contrast and calibration, before anything of its is encoded. All
- * three are encoder state rather than strip state, so they must be installed while this
- * head's strips are the ones being converted -- heads encode one at a time, which is what
- * makes that safe.
- *
- * Returns non-zero when any of them moved since the last call. That is the whole reason
- * this is one function: a change has to repaint *and* re-encode. Every cached strip body
- * was made at the old setting, and both the frame path and the idle repaint path replay
- * those bodies untouched, so without this a new brightness reached only the tiles that
- * happened to move under it -- which is what the patchwork looked like.
- */
-static int apply_head_correction(OizysDriver *driver, uint8_t head) {
+/* Check for stale strips even on a still desktop. Only install the encoder's
+ * global colour tables when a frame actually needs encoding. */
+static int check_head_correction(OizysDriver *driver, uint8_t head) {
     int gain = oizys_config_head_gain_q8(head);
     int contrast = oizys_config_head_contrast_q8(head);
     int warmth = oizys_config_head_warmth(head);
@@ -1888,10 +1874,7 @@ static int apply_head_correction(OizysDriver *driver, uint8_t head) {
         driver->recode[head] = 1;
         oizys_log("head %u gain %d/256, contrast %d/256, warmth %d%%", head, gain, contrast, warmth);
     }
-    oizys_video_set_gain(gain);
-    oizys_video_set_contrast(contrast);
-    oizys_video_set_warmth(warmth);
-    install_head_lut(driver, head);   /* may raise recode on its own */
+    reload_corrections(driver);
     if (!driver->recode[head]) {
         return 0;
     }
@@ -1900,7 +1883,7 @@ static int apply_head_correction(OizysDriver *driver, uint8_t head) {
 }
 
 int oizys_driver_head_needs_recode(const OizysDriver *driver, uint8_t head) {
-    return driver && head < OIZYS_DL3_MAX_HEADS ? driver->recode[head] : 0;
+    return driver && head < OIZYS_DL3_MAX_HEADS && !driver->blanked[head] && driver->recode[head];
 }
 
 int oizys_driver_refresh_head(OizysDriver *driver, uint8_t head) {
@@ -1950,7 +1933,7 @@ int oizys_driver_refresh_head(OizysDriver *driver, uint8_t head) {
      * once its input stops changing, and an idle desktop puts zero bytes on the video
      * endpoint by design. Repainting the cached strips costs no capture and no encode.
      */
-    if (apply_head_correction(driver, head)) {
+    if (check_head_correction(driver, head)) {
         /* Nothing in the cache is worth sending at the new settings. oizys_output_repaint
            re-presents the last captured frame, which is what re-encodes them. */
         return 0;
@@ -1990,49 +1973,60 @@ int oizys_driver_head_idle_seconds(const OizysDriver *driver, uint8_t head) {
     return (int)((monotonic_ns() - driver->last_change_ns[head]) / 1000000000ull);
 }
 
-/*
- * The frame rate capture should be asking for right now.
- *
- * Capture, encode and USB all scale with it, and a desktop nobody is touching has nothing to
- * send at any rate, so the cheapest thing an idle session can do is ask for fewer frames. The
- * first change on any head restores the full rate, and because ScreenCaptureKit delivers on
- * change, that costs at most one idle interval of latency.
- */
-int oizys_driver_capture_fps_target(const OizysDriver *driver) {
+/* A long gap ends a scroll even when the compositor never sends a final
+ * zero-damage frame. A later change starts a new burst. */
+#define MOTION_GAP_NS 1000000000ull
+
+int oizys_driver_head_capture_fps(const OizysDriver *driver, uint8_t head) {
     const OizysConfig *config = oizys_config();
-    if (!driver || !config->power_saving) {
+    if (!driver || head >= OIZYS_DL3_MAX_HEADS || !driver->active[head] ||
+        !config->power_saving || !driver->last_change_ns[head]) {
         return config->capture_fps;
     }
     uint64_t now = monotonic_ns();
-    uint64_t threshold = (uint64_t)config->power_idle_after_s * 1000000000ull;
-    int busy = 0, fresh = 0, sustained = 0;
-    for (int head = 0; head < OIZYS_DL3_MAX_HEADS; head++) {
-        if (!driver->active[head]) {
-            continue;
-        }
-        /* A head that has never had a frame is starting up, not idle. */
-        if (!driver->last_change_ns[head] || now - driver->last_change_ns[head] < threshold) {
-            busy = 1;
-            /* 15% of the strips: past that it is scrolling, dragging or video, where
-               smoothness is what the user sees. Below it the rate is not. */
-            if (driver->damage_pm[head] >= 150) {
-                /* Large motion that has lasted 8 s is video, not a scroll or a drag. */
-                uint64_t since = driver->heavy_since_ns[head];
-                if (since && now - since >= 8000000000ull) sustained = 1;
-                else fresh = 1;
-            }
-        }
+    uint64_t elapsed = now - driver->last_change_ns[head];
+    uint64_t since = driver->heavy_since_ns[head];
+    int rate = config->power_light_fps;
+    if (elapsed >= (uint64_t)config->power_idle_after_s * 1000000000ull) {
+        rate = config->power_idle_fps;
+    } else if (elapsed < MOTION_GAP_NS && (since || driver->damage_pm[head] >= 150)) {
+        rate = since && now - since >= 8000000000ull ? config->power_video_fps : config->capture_fps;
     }
-    if (busy) {
-        /* One capture rate serves every head, so any head still scrolling keeps it high. */
-        if (fresh) {
-            return config->capture_fps;
-        }
-        int rate = sustained ? config->power_video_fps : config->power_light_fps;
-        return rate < config->capture_fps ? rate : config->capture_fps;
+    return rate < config->capture_fps ? rate : config->capture_fps;
+}
+
+int oizys_driver_capture_fps_target(const OizysDriver *driver) {
+    int fastest = 0;
+    for (uint8_t head = 0; driver && head < OIZYS_DL3_MAX_HEADS; head++) {
+        if (!driver->active[head]) continue;
+        int rate = oizys_driver_head_capture_fps(driver, head);
+        if (rate > fastest) fastest = rate;
     }
-    int idle = config->power_idle_fps;
-    return idle < config->capture_fps ? idle : config->capture_fps;
+    return fastest ? fastest : oizys_config()->capture_fps;
+}
+
+/* Update only after USB success. Retransmissions and settings repaints can
+ * cover the entire desktop without a single new pixel. */
+static void record_motion(OizysDriver *driver, uint8_t head) {
+    const OizysDamageMap *map = &driver->damage[head];
+    uint64_t last = driver->last_change_ns[head];
+    if (!map->changed && last) return;
+    uint64_t now = monotonic_ns();
+    driver->last_change_ns[head] = now;
+    if (!last) return; /* The initial keyframe is not motion. */
+    int changed = map->changed * 1000 / (int)(map->rows * map->cols);
+    if (now - last >= MOTION_GAP_NS) {
+        driver->damage_pm[head] = changed;
+        driver->heavy_since_ns[head] = 0;
+    } else {
+        driver->damage_pm[head] = (driver->damage_pm[head] * 3 + changed) / 4;
+    }
+    /* Enter large motion at 15%, leave below 10% to avoid rate oscillation. */
+    if (driver->damage_pm[head] >= 150 && !driver->heavy_since_ns[head]) {
+        driver->heavy_since_ns[head] = now;
+    } else if (driver->damage_pm[head] < 100) {
+        driver->heavy_since_ns[head] = 0;
+    }
 }
 
 static int present_bgra_mosaic(OizysDriver *driver, uint8_t head, const uint8_t *bgra,
@@ -2042,22 +2036,7 @@ static int present_bgra_mosaic(OizysDriver *driver, uint8_t head, const uint8_t 
         width != 1920 || height != 1080 || stride < (size_t)width * 4) {
         return -1;
     }
-    /*
-     * This head's brightness, before anything is encoded. The gain is a property of the
-     * encoder rather than of a strip, so it must be set while this head's strips are the
-     * ones being converted -- heads encode one at a time, which is what makes that safe.
-     *
-     * A change has to repaint: every cached strip body was encoded at the old gain, and
-     * repaying strip debt re-sends those bodies untouched. Without the keyframe the screen
-     * would dim only where something happened to move.
-     */
-    if (driver->blanked[head]) {
-        // A real frame outranks the standby timer; repaint rather than stay dark.
-        driver->blanked[head] = 0;
-        driver->damage[head].keyframe_owed = 1;
-        oizys_log("head %u woke on new content", head);
-    }
-    apply_head_correction(driver, head);
+    if (!driver->blanked[head]) check_head_correction(driver, head);
     /*
      * DisplayLink Manager does not stream whole frames. It hashes the surface a strip at
      * a time, sends the macro tiles whose content moved, and sends nothing at all while
@@ -2069,35 +2048,30 @@ static int present_bgra_mosaic(OizysDriver *driver, uint8_t head, const uint8_t 
     int presentations = 1;
     int count = oizys_damage_plan_dirty(&driver->damage[head], bgra, stride, rects, rect_count,
                                         owed, OIZYS_MAX_STRIPS, &presentations);
-    if (count > OIZYS_MAX_STRIPS) {
-        return -1;
+    if (driver->blanked[head]) {
+        /* Metadata-only callbacks must not alternate a black frame and a keyframe.
+           Wake only for new pixels or when the user changes the standby timer. */
+        if (!driver->damage[head].changed) return oizys_driver_refresh_head(driver, head);
+        driver->blanked[head] = 0;
+        driver->damage[head].keyframe_owed = 1;
+        check_head_correction(driver, head);
+        count = oizys_damage_plan(&driver->damage[head], bgra, stride, owed,
+                                  OIZYS_MAX_STRIPS, &presentations);
+        oizys_log("head %u woke on new content", head);
     }
-    if (count == 0) {
-        return 0;
-    }
+    if (count > OIZYS_MAX_STRIPS) return -1;
+    /* Continuous identical frames can keep the timer's quiet-period check false. */
+    if (count == 0) return oizys_driver_refresh_head(driver, head);
     int keyframe = driver->damage[head].keyframe_owed;
-    /* Four-frame moving average: quick to see a scroll start, slow enough to ignore a blink. */
-    driver->damage_pm[head] = (driver->damage_pm[head] * 3 +
-        count * 1000 / (int)(driver->damage[head].rows * driver->damage[head].cols)) / 4;
-    /* A pause breaks "sustained": resuming after a gap starts the clock again. */
-    if (driver->last_change_ns[head] && monotonic_ns() - driver->last_change_ns[head] > 1000000000ull) {
-        driver->heavy_since_ns[head] = 0;
-    }
-    /* Enter large motion at 15%, leave it below 10%, so video that dips does not reset. */
-    if (driver->damage_pm[head] >= 150) {
-        if (!driver->heavy_since_ns[head]) driver->heavy_since_ns[head] = monotonic_ns();
-    } else if (driver->damage_pm[head] < 100) {
-        driver->heavy_since_ns[head] = 0;
-    }
+    oizys_video_set_gain(driver->gain_q8[head]);
+    oizys_video_set_contrast(driver->contrast_q8[head]);
+    oizys_video_set_warmth(driver->warmth[head]);
+    oizys_video_set_channel_lut(driver->cal_active[head] ? driver->cal_table[head] : NULL);
     if (refresh_strip_bodies(driver, head, bgra, stride, width, height, owed, count) < 0 ||
         submit_strip_frame(driver, head, owed, count, presentations) < 0) {
         return -1;
     }
-    /* A capture callback is not necessarily new content: WindowServer can emit a
-       metadata/no-op frame, and the damage ledger deliberately filters those out.
-       Power-aware capture must follow actual successful scanout work or an idle
-       desktop never reaches the low-rate path. */
-    driver->last_change_ns[head] = monotonic_ns();
+    record_motion(driver, head);
     driver->recode[head] = 0;
     oizys_damage_presented(&driver->damage[head]);
     /* A static desktop is silent on the control plane, which makes a healthy idle stream
@@ -2186,8 +2160,8 @@ void oizys_driver_destroy(OizysDriver *driver) {
             for (int strip = 0; strip < OIZYS_MAX_STRIPS; strip++) {
                 free(driver->strip_body[head][strip]);
             }
-            free(driver->stream_bytes[head]);
         }
+        free(driver->stream_bytes);
         memset(driver, 0, sizeof(*driver));
         free(driver);
     }

@@ -61,18 +61,15 @@ final class SidecarAuto: ObservableObject {
     func previewStatus(_ text: String) { status = text }
 #endif
 
-    /// Arms the triggers once. `settings` is read fresh on every decision, so toggling the
-    /// switch in the panel takes effect at the next event without restarting anything.
+    /// Register for notifications only once auto-connect is enabled. An ordinary
+    /// dock session should not load SidecarCore or start discovering devices.
     func start(reading settings: @escaping () -> Settings) {
         read = settings
-        guard !armed else {
-            evaluate("settings")
-            return
-        }
+        evaluate(armed ? "settings" : "startup")
+    }
+
+    private func armTriggers() {
         armed = true
-        if SidecarBridge.available {
-            _ = SidecarBridge.devices()   // prime: SidecarCore only pushes once it has been asked
-        }
 
         let center = NotificationCenter.default
         for name in ["SidecarDevicesChangedNotification",
@@ -97,9 +94,6 @@ final class SidecarAuto: ObservableObject {
                     || flags.contains(.enabledFlag) || flags.contains(.disabledFlag) else { return }
             DispatchQueue.main.async { SidecarAuto.shared.invalidate("displays changed") }
         }, nil)
-
-        wasConnected = SidecarBridge.isConnected()
-        evaluate("startup")
     }
 
     /// Called when the panel writes one of the sidecar.* keys.
@@ -124,13 +118,15 @@ final class SidecarAuto: ObservableObject {
             nearby = false
             wasConnected = false
             quietUntil = .distantPast
-            status = "Off"
+            if status != "Off" { status = "Off" }
             return
         }
+        if !armed { armTriggers() }
         guard SidecarBridge.available else {
             status = "Unavailable on this version of macOS"
             return
         }
+        // The first lookup primes SidecarCore's device notifications.
         guard let target = SidecarBridge.device(named: settings.device) else {
             if nearby { cancelRetry() }
             nearby = false

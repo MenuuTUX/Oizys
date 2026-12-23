@@ -210,6 +210,7 @@
 		AB3E4A7CE5B83C3DEDDC341E = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "ddc_native_test.c"; path = "Tests/Support/ddc_native_test.c"; sourceTree = SOURCE_ROOT; };
 		8E8B6084D129FE3519110A7C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "debug_permissions_test.swift"; path = "Tests/Support/debug_permissions_test.swift"; sourceTree = SOURCE_ROOT; };
 		CE41F210AE5F724F4205BB75 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "diagnostic_report_test.swift"; path = "Tests/Support/diagnostic_report_test.swift"; sourceTree = SOURCE_ROOT; };
+		11336FE8C043150D73B8F677 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "display_mirror_test.c"; path = "Tests/Support/display_mirror_test.c"; sourceTree = SOURCE_ROOT; };
 		E0D84F564436C95D91994CDE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "display_tint_test.swift"; path = "Tests/Support/display_tint_test.swift"; sourceTree = SOURCE_ROOT; };
 		184DED0D71603D17A3A489F3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "driver_idle_test.c"; path = "Tests/Support/driver_idle_test.c"; sourceTree = SOURCE_ROOT; };
 		44685A03681CFA13FC03BD72 = {isa = PBXFileReference; lastKnownFileType = text; name = "native_coverage.py"; path = "Tests/Support/native_coverage.py"; sourceTree = SOURCE_ROOT; };
@@ -236,6 +237,7 @@
 		4921F74DE582B01B712B5121 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_debug_permissions.py"; path = "Tests/test_debug_permissions.py"; sourceTree = SOURCE_ROOT; };
 		1946E91367E67FD756B332BA = {isa = PBXFileReference; lastKnownFileType = text; name = "test_debug_session.py"; path = "Tests/test_debug_session.py"; sourceTree = SOURCE_ROOT; };
 		8E18B1FC222940D8CD949F98 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_diagnostic_report.py"; path = "Tests/test_diagnostic_report.py"; sourceTree = SOURCE_ROOT; };
+		A09A50488930AF6790233F56 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_display_mirror.py"; path = "Tests/test_display_mirror.py"; sourceTree = SOURCE_ROOT; };
 		447BF23C5E0CB39E7EFA0A88 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_driver_idle.py"; path = "Tests/test_driver_idle.py"; sourceTree = SOURCE_ROOT; };
 		6162FAEDF49874AFB8D1709C = {isa = PBXFileReference; lastKnownFileType = text; name = "test_fixture.py"; path = "Tests/test_fixture.py"; sourceTree = SOURCE_ROOT; };
 		ECA0DC486912A78EDFB710A3 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_fixture_runtime.py"; path = "Tests/test_fixture_runtime.py"; sourceTree = SOURCE_ROOT; };
@@ -528,6 +530,7 @@
 				AB3E4A7CE5B83C3DEDDC341E /* ddc_native_test.c */,
 				8E8B6084D129FE3519110A7C /* debug_permissions_test.swift */,
 				CE41F210AE5F724F4205BB75 /* diagnostic_report_test.swift */,
+				11336FE8C043150D73B8F677 /* display_mirror_test.c */,
 				E0D84F564436C95D91994CDE /* display_tint_test.swift */,
 				184DED0D71603D17A3A489F3 /* driver_idle_test.c */,
 				44685A03681CFA13FC03BD72 /* native_coverage.py */,
@@ -554,6 +557,7 @@
 				4921F74DE582B01B712B5121 /* test_debug_permissions.py */,
 				1946E91367E67FD756B332BA /* test_debug_session.py */,
 				8E18B1FC222940D8CD949F98 /* test_diagnostic_report.py */,
+				A09A50488930AF6790233F56 /* test_display_mirror.py */,
 				447BF23C5E0CB39E7EFA0A88 /* test_driver_idle.py */,
 				6162FAEDF49874AFB8D1709C /* test_fixture.py */,
 				ECA0DC486912A78EDFB710A3 /* test_fixture_runtime.py */,
