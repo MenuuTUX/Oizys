@@ -29,6 +29,15 @@ struct SliderTest {
         return nil
     }
 
+    static var failed = false
+
+    /// Report every failure in one run. The CI runner's macOS is not the one on a developer's Mac.
+    static func check(_ passed: Bool, _ message: String) {
+        guard !passed else { return }
+        failed = true
+        print("FAIL " + message)
+    }
+
     @MainActor
     static func main() {
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -46,19 +55,25 @@ struct SliderTest {
         window.displayIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         guard let slider = findSlider(hosting) else { fatalError("No accessible native slider") }
-        precondition(slider.accessibilityLabel?() == "Left picture brightness")
-        precondition(slider.accessibilityValueDescription?() == "55 percent")
-        for _ in 0..<5 { precondition(slider.accessibilityPerformIncrement?() == true) }
+        check(slider.accessibilityLabel?() == "Left picture brightness", "label")
+        check(slider.accessibilityValueDescription?() == "55 percent", "initial value description")
+        // Judge these actions by what they do. What they return differs between macOS versions.
+        let increments = (0..<5).map { _ in slider.accessibilityPerformIncrement?() }
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        precondition(state.value > 0.5 && state.commits.count == 1,
-                     "Accessibility increments must coalesce to one final commit")
-        precondition(state.commits[0] == state.value)
+        check(state.value > 0.5 && state.commits == [state.value],
+              "increments must coalesce to one final commit: value \(state.value), "
+              + "commits \(state.commits), returned \(increments), element \(type(of: slider))")
         let announced = "\(Int(10 + state.value * 90)) percent"
-        precondition(slider.accessibilityValueDescription?() == announced)
-        precondition(slider.accessibilityPerformDecrement?() == true)
+        check(slider.accessibilityValueDescription?() == announced, "value description after increments")
+        let beforeDecrement = state.value
+        state.commits = []
+        let decrement = slider.accessibilityPerformDecrement?()
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        precondition(state.commits.count == 2 && state.commits[1] == state.value)
+        check(state.value < beforeDecrement && state.commits == [state.value],
+              "decrement: value \(beforeDecrement) to \(state.value), commits \(state.commits), "
+              + "returned \(String(describing: decrement))")
         let beforeKey = state.value
+        state.commits = []
         window.makeKey()
         window.makeFirstResponder(hosting)
         slider.setAccessibilityFocused?(true)
@@ -70,8 +85,10 @@ struct SliderTest {
                                     isARepeat: false, keyCode: 124)!
         window.sendEvent(event)
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        precondition(state.value > beforeKey && state.commits.count == 3,
-                     "Arrow-key input did not commit the focused slider value")
+        check(state.value > beforeKey && state.commits == [state.value],
+              "arrow key must commit the focused slider value: \(beforeKey) to \(state.value), "
+              + "commits \(state.commits), key window \(window.isKeyWindow)")
+        if failed { exit(1) }
         print("PASS slider accessibility")
     }
 }
