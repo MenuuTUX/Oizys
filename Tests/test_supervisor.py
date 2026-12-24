@@ -43,7 +43,7 @@ def status(directory):
 
 
 @contextmanager
-def service(supervisor, directory, vendor=False, topology=1, stubborn=False, vendor_name=None):
+def service(supervisor, directory, vendor=False, topology=1, stubborn=False, vendor_name=None, owner=None):
     worker = directory / "worker"
     worker.write_text(f"#!{sys.executable}\n" + '''
 import os, pathlib, signal, time
@@ -68,6 +68,8 @@ while True:
         env["OIZYS_TEST_STUBBORN"] = "1"
     if vendor:
         env["OIZYS_TEST_VENDOR"] = "1"
+    if owner:
+        env["OIZYS_TEST_OWNER"] = str(owner)
     if vendor_name:
         env["OIZYS_TEST_VENDOR_NAME"] = vendor_name
     logfile = directory / "service.log"
@@ -152,3 +154,18 @@ def test_unresponsive_worker_is_reaped_before_restart(supervisor, tmp_path):
         assert process.poll() is None
         with pytest.raises(ProcessLookupError):
             os.kill(hung, 0)
+
+
+def test_service_stops_when_the_app_that_owns_it_is_gone(supervisor, tmp_path):
+    app = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        with service(supervisor, tmp_path, owner=app.pid) as (process, log, *_):
+            eventually(lambda: "worker ready" in log.read_text())
+            assert process.poll() is None
+            app.kill()
+            app.wait()
+            assert process.wait(timeout=5) == 0
+            assert "Oizys stopped" in log.read_text()
+    finally:
+        if app.poll() is None:
+            app.kill()

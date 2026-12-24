@@ -44,5 +44,6 @@ int oizys_start_displaylink(void) { puts("TEST vendor restore"); return 0; }
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     setvbuf(stdout, NULL, _IOLBF, 0);
-    return oizys_supervise(argv[1], 0, 0) ? 0 : 1;
+    const char *owner = getenv("OIZYS_TEST_OWNER");
+    return oizys_supervise(argv[1], 0, 0, owner ? atoi(owner) : 0) ? 0 : 1;
 }

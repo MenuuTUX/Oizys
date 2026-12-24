@@ -1170,7 +1170,7 @@ static int worker_status_fd(int argc, char **argv) {
     return -1;
 }
 
-static int cmd_serve(int takeover, int profile, int stats) {
+static int cmd_serve(int takeover, int profile, int stats, pid_t owner) {
     if (!takeover) {
         fputs("service takeover requires `oizys serve --takeover`\n", stderr);
         return 0;
@@ -1199,7 +1199,7 @@ static int cmd_serve(int takeover, int profile, int stats) {
     char path[PATH_MAX], resolved[PATH_MAX];
     uint32_t capacity = sizeof(path);
     if (_NSGetExecutablePath(path, &capacity) || !realpath(path, resolved)) return 0;
-    return oizys_supervise(resolved, profile, stats);
+    return oizys_supervise(resolved, profile, stats, owner);
 }
 
 /* `0x10` or `16`; -1 when it is neither. */
@@ -1361,8 +1361,14 @@ int main(int argc, char **argv) {
         if (lease >= 0) close(lease);
         return result;
     } else if (strcmp(command, "serve") == 0) {
+        pid_t owner = 0;
+        for (int i = 0; i < rest_argc; i++) {
+            if (strncmp(rest[i], "--owner-pid=", 12)) continue;
+            owner = (pid_t)strtol(rest[i] + 12, NULL, 10);
+            if (owner <= 1) { fputs("invalid owner process\n", stderr); return 1; }
+        }
         return cmd_serve(takeover, has_flag(rest_argc, rest, "--profile"),
-                         has_flag(rest_argc, rest, "--stats")) ? 0 : 1;
+                         has_flag(rest_argc, rest, "--stats"), owner) ? 0 : 1;
     } else if (strcmp(command, "confirm") == 0) {
         return cmd_confirm() ? 0 : 1;
     } else if (strcmp(command, "bench") == 0) {

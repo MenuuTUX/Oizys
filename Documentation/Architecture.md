@@ -201,6 +201,15 @@ selection are checked before takeover. Stopping the service restores DisplayLink
 it was running beforehand. `run --takeover` remains the single-session diagnostic command
 and restores DisplayLink when it ends.
 
+Production runs the supervisor as its own launchd job, `org.oizys.Oizys.driver`, through
+`DriverJob.swift`. macOS keeps a Screen Recording item in the menu bar for a capture made by
+a process the app started; a driver started by launchd leaves only the purple privacy dot.
+The job is loaded when the dock is in use and unloaded when the driver exits, so nothing
+restarts it behind the app. The app passes `--owner-pid`, and the supervisor stops when that
+process is gone, so a crashed app cannot leave the dock held. If the driver exits within 30
+seconds without being asked to, or cannot be loaded, the app runs it as a child until the app
+restarts, and the menu-bar item returns. Debug builds always run it as a child.
+
 This first recovery implementation recreates virtual displays when its worker restarts;
 applications may move windows during that gap. Preserving virtual-display identity and
 window placement across worker replacement remains work for the persistent display host.

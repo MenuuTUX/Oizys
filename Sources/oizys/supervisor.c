@@ -27,6 +27,10 @@ extern char **environ;
 static volatile sig_atomic_t stopping;
 static void request_stop(int sig) { (void)sig; stopping = 1; }
 
+/* The app that asked for this service, when launchd rather than the app is its parent.
+ * Without it, an app that crashed would leave the driver holding the dock. */
+static pid_t owner;
+
 static double monotonic_seconds(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -36,6 +40,7 @@ static double monotonic_seconds(void) {
 static void pause_briefly(void) {
     struct timespec delay = {0, 100000000};
     nanosleep(&delay, NULL);
+    if (owner > 1 && kill(owner, 0) && errno == ESRCH) stopping = 1;
 }
 
 static int status_path(char *path, size_t capacity) {
@@ -176,7 +181,8 @@ static void stop_worker(pid_t child) {
     while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
 }
 
-int oizys_supervise(const char *executable, int profile, int stats) {
+int oizys_supervise(const char *executable, int profile, int stats, pid_t owner_pid) {
+    owner = owner_pid;
     int lock = oizys_lock_driver();
     if (lock < 0) {
         fputs("another Oizys service is running, or its lock could not be acquired\n", stderr);

@@ -283,6 +283,7 @@ def test_worker_restores_displays_before_exiting():
 
 
 def test_production_keeps_worker_diagnostics():
-    source = (ROOT / "Sources/OizysApp/Production.swift").read_text()
+    source = (ROOT / "Sources/OizysApp/DriverJob.swift").read_text()
+    assert '"StandardOutPath": log.path, "StandardErrorPath": log.path' in source
     assert "process.standardOutput = FileHandle.standardError" in source
     assert "process.standardError = FileHandle.standardError" in source

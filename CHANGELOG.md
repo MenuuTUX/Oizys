@@ -11,6 +11,10 @@
 - Run the refresh clock at 50 Hz instead of 100 Hz. The dock was already being polled about
   50 times a second, so half the wakeups did nothing.
 - Stop decrypting the dock's trace replies in Production, which cannot log them.
+- Run the production driver as its own launchd job, so macOS no longer keeps a Screen
+  Recording item for Oizys in the menu bar. The purple privacy dot stays, and Pause stops the
+  capture. The driver stops by itself if the app is gone, and runs under the app as before if
+  launchd cannot keep it up.
 
 ## 0.4.1
 

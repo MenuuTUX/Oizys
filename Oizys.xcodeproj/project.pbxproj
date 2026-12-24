@@ -89,6 +89,7 @@
 		F3E6D66195D05E2FB51CCEFE /* DiagnosticReport.swift in OizysApp */ = {isa = PBXBuildFile; fileRef = 128BD5F987CB6D3B259C5A90 /* DiagnosticReport.swift */; };
 		6A7B772922E55E300B895DF9 /* DisplaySettings.swift in OizysApp */ = {isa = PBXBuildFile; fileRef = F8B440078D7F30BB4004E960 /* DisplaySettings.swift */; };
 		311637B699AEEA51F349C79E /* DisplayTint.swift in OizysApp */ = {isa = PBXBuildFile; fileRef = 66F195DD8E90763F185B8A9D /* DisplayTint.swift */; };
+		48BCC5FB5D91C9FC1B0B9C2C /* DriverJob.swift in OizysApp */ = {isa = PBXBuildFile; fileRef = E5A6AEC5B3F8608A01B96DB2 /* DriverJob.swift */; };
 		2953351EF9776F1F663E868B /* Main.swift in OizysApp */ = {isa = PBXBuildFile; fileRef = 945D4B4A37A269A4CE6589DF /* Main.swift */; };
 		68329C1C45688C03CC9B78E8 /* MenuBarExtras.swift in OizysApp */ = {isa = PBXBuildFile; fileRef = 67E1C777C362AD636C80794E /* MenuBarExtras.swift */; };
 		BE70213247D952BF8D65A388 /* OizysDesign.swift in OizysApp */ = {isa = PBXBuildFile; fileRef = 595DDE31A7673F25568E07F0 /* OizysDesign.swift */; };
@@ -189,6 +190,7 @@
 		128BD5F987CB6D3B259C5A90 /* DiagnosticReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DiagnosticReport.swift; path = Sources/OizysApp/DiagnosticReport.swift; sourceTree = SOURCE_ROOT; };
 		F8B440078D7F30BB4004E960 /* DisplaySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DisplaySettings.swift; path = Sources/OizysApp/DisplaySettings.swift; sourceTree = SOURCE_ROOT; };
 		66F195DD8E90763F185B8A9D /* DisplayTint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DisplayTint.swift; path = Sources/OizysApp/DisplayTint.swift; sourceTree = SOURCE_ROOT; };
+		E5A6AEC5B3F8608A01B96DB2 /* DriverJob.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DriverJob.swift; path = Sources/OizysApp/DriverJob.swift; sourceTree = SOURCE_ROOT; };
 		945D4B4A37A269A4CE6589DF /* Main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Main.swift; path = Sources/OizysApp/Main.swift; sourceTree = SOURCE_ROOT; };
 		67E1C777C362AD636C80794E /* MenuBarExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MenuBarExtras.swift; path = Sources/OizysApp/MenuBarExtras.swift; sourceTree = SOURCE_ROOT; };
 		595DDE31A7673F25568E07F0 /* OizysDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OizysDesign.swift; path = Sources/OizysApp/OizysDesign.swift; sourceTree = SOURCE_ROOT; };
@@ -226,6 +228,7 @@
 		11336FE8C043150D73B8F677 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "display_mirror_test.c"; path = "Tests/Support/display_mirror_test.c"; sourceTree = SOURCE_ROOT; };
 		E0D84F564436C95D91994CDE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "display_tint_test.swift"; path = "Tests/Support/display_tint_test.swift"; sourceTree = SOURCE_ROOT; };
 		184DED0D71603D17A3A489F3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "driver_idle_test.c"; path = "Tests/Support/driver_idle_test.c"; sourceTree = SOURCE_ROOT; };
+		A96215E625CF288BBB59DFA2 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "driver_job_test.swift"; path = "Tests/Support/driver_job_test.swift"; sourceTree = SOURCE_ROOT; };
 		ED4D9C8ECBECAD2117383F38 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "gpu_test.c"; path = "Tests/Support/gpu_test.c"; sourceTree = SOURCE_ROOT; };
 		44685A03681CFA13FC03BD72 = {isa = PBXFileReference; lastKnownFileType = text; name = "native_coverage.py"; path = "Tests/Support/native_coverage.py"; sourceTree = SOURCE_ROOT; };
 		023EA7B4A03F34571AA15F61 = {isa = PBXFileReference; lastKnownFileType = text; name = "oizyscore.py"; path = "Tests/Support/oizyscore.py"; sourceTree = SOURCE_ROOT; };
@@ -253,6 +256,7 @@
 		8E18B1FC222940D8CD949F98 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_diagnostic_report.py"; path = "Tests/test_diagnostic_report.py"; sourceTree = SOURCE_ROOT; };
 		A09A50488930AF6790233F56 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_display_mirror.py"; path = "Tests/test_display_mirror.py"; sourceTree = SOURCE_ROOT; };
 		447BF23C5E0CB39E7EFA0A88 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_driver_idle.py"; path = "Tests/test_driver_idle.py"; sourceTree = SOURCE_ROOT; };
+		1642420B4E904DF30C9465DE = {isa = PBXFileReference; lastKnownFileType = text; name = "test_driver_job.py"; path = "Tests/test_driver_job.py"; sourceTree = SOURCE_ROOT; };
 		6162FAEDF49874AFB8D1709C = {isa = PBXFileReference; lastKnownFileType = text; name = "test_fixture.py"; path = "Tests/test_fixture.py"; sourceTree = SOURCE_ROOT; };
 		ECA0DC486912A78EDFB710A3 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_fixture_runtime.py"; path = "Tests/test_fixture_runtime.py"; sourceTree = SOURCE_ROOT; };
 		7E0740498F0E369D5B19B1C5 = {isa = PBXFileReference; lastKnownFileType = text; name = "test_gpu_encoder.py"; path = "Tests/test_gpu_encoder.py"; sourceTree = SOURCE_ROOT; };
@@ -510,6 +514,7 @@
 				128BD5F987CB6D3B259C5A90 /* DiagnosticReport.swift */,
 				F8B440078D7F30BB4004E960 /* DisplaySettings.swift */,
 				66F195DD8E90763F185B8A9D /* DisplayTint.swift */,
+				E5A6AEC5B3F8608A01B96DB2 /* DriverJob.swift */,
 				945D4B4A37A269A4CE6589DF /* Main.swift */,
 				67E1C777C362AD636C80794E /* MenuBarExtras.swift */,
 				595DDE31A7673F25568E07F0 /* OizysDesign.swift */,
@@ -561,6 +566,7 @@
 				11336FE8C043150D73B8F677 /* display_mirror_test.c */,
 				E0D84F564436C95D91994CDE /* display_tint_test.swift */,
 				184DED0D71603D17A3A489F3 /* driver_idle_test.c */,
+				A96215E625CF288BBB59DFA2 /* driver_job_test.swift */,
 				ED4D9C8ECBECAD2117383F38 /* gpu_test.c */,
 				44685A03681CFA13FC03BD72 /* native_coverage.py */,
 				023EA7B4A03F34571AA15F61 /* oizyscore.py */,
@@ -588,6 +594,7 @@
 				8E18B1FC222940D8CD949F98 /* test_diagnostic_report.py */,
 				A09A50488930AF6790233F56 /* test_display_mirror.py */,
 				447BF23C5E0CB39E7EFA0A88 /* test_driver_idle.py */,
+				1642420B4E904DF30C9465DE /* test_driver_job.py */,
 				6162FAEDF49874AFB8D1709C /* test_fixture.py */,
 				ECA0DC486912A78EDFB710A3 /* test_fixture_runtime.py */,
 				7E0740498F0E369D5B19B1C5 /* test_gpu_encoder.py */,
@@ -860,6 +867,7 @@
 				F3E6D66195D05E2FB51CCEFE /* DiagnosticReport.swift */,
 				6A7B772922E55E300B895DF9 /* DisplaySettings.swift */,
 				311637B699AEEA51F349C79E /* DisplayTint.swift */,
+				48BCC5FB5D91C9FC1B0B9C2C /* DriverJob.swift */,
 				2953351EF9776F1F663E868B /* Main.swift */,
 				68329C1C45688C03CC9B78E8 /* MenuBarExtras.swift */,
 				BE70213247D952BF8D65A388 /* OizysDesign.swift */,

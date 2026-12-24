@@ -140,10 +140,10 @@ private struct MenuBarSection: View {
                                       set: { OizysMenuBar.setExtraVisibleRequest($0) }),
                         label: "Menu bar item")
         }
-        Text("Oizys installs one menu-bar item. macOS shows the purple status item while "
-             + "screen capture or Sidecar is active; that one is not Oizys's, and no "
-             + "supported API hides it. The shortcut setting above does not remove an "
-             + "active session's indicator.")
+        Text("Oizys installs one menu-bar item. The dock's screen capture runs "
+             + "in the background, so macOS may show only its small purple dot for it, "
+             + "without a menu that names Oizys. Pause stops the capture. Sidecar has its "
+             + "own indicator, which the shortcut setting above does not remove.")
             .font(.caption).foregroundStyle(Ink.faint).padding(.top, 6)
     }
 }

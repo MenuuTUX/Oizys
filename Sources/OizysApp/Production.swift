@@ -10,7 +10,8 @@ private final class ProductionController: NSObject, NSApplicationDelegate {
     private var port: IONotificationPortRef?
     private var attached: io_iterator_t = 0
     private var detached: io_iterator_t = 0
-    private var worker: Process?
+    private var worker: DriverJob?
+    private var separately = true
     private var stopping = false
     private var sleeping = false
     private var displaysAsleep = false
@@ -138,30 +139,33 @@ private final class ProductionController: NSObject, NSApplicationDelegate {
         if reportedBlocked { note("Screen Recording granted to this app; resuming.") }
         reportedBlocked = false
         guard worker == nil else { return }
-        let process = Process()
-        process.executableURL = Bundle.main.url(forAuxiliaryExecutable: "OizysDriver")
-        process.arguments = ["serve", "--takeover"]
-        process.currentDirectoryURL = workspace
-        process.standardInput = FileHandle.nullDevice
-        // LaunchAgent routes this app's stderr to service.log. Keep the worker's diagnostics
-        // there too; /dev/null made a failed handoff indistinguishable from a slow startup.
-        process.standardOutput = FileHandle.standardError
-        process.standardError = FileHandle.standardError
-        process.terminationHandler = { [weak self] process in
-            DispatchQueue.main.async {
-                guard let self, self.worker === process else { return }
-                self.worker = nil
-                self.menu.refreshNow()
-                let expected = self.stopping; self.stopping = false
-                if self.quitting { self.finishQuit(); return }
-                guard self.eligible else { return }
-                if expected || Date().timeIntervalSince(self.began) > 30 { self.failures = 0 }
-                else { self.failures = min(self.failures + 1, 4) }
-                self.retry = Timer.scheduledTimer(withTimeInterval: expected ? 0.1 : min(8, pow(2, Double(self.failures))), repeats: false) { [weak self] _ in self?.reconcile() }
+        guard let driver = Bundle.main.url(forAuxiliaryExecutable: "OizysDriver") else { return }
+        let arguments = ["serve", "--takeover"]
+        let process = DriverJob()
+        process.onExit = { [weak self, weak process] in
+            guard let self, let process, self.worker === process else { return }
+            // A driver that gives up this soon under launchd was refused something, most likely
+            // Screen Recording, that it can still have as the app's child. A picture matters
+            // more than the menu-bar item.
+            if self.separately, !self.stopping, !self.quitting, Date().timeIntervalSince(self.began) < 30 {
+                self.separately = false
+                self.note("driver did not stay up as its own job; running it under the app")
             }
+            self.worker = nil
+            self.menu.refreshNow()
+            let expected = self.stopping; self.stopping = false
+            if self.quitting { self.finishQuit(); return }
+            guard self.eligible else { return }
+            if expected || Date().timeIntervalSince(self.began) > 30 { self.failures = 0 }
+            else { self.failures = min(self.failures + 1, 4) }
+            self.retry = Timer.scheduledTimer(withTimeInterval: expected ? 0.1 : min(8, pow(2, Double(self.failures))), repeats: false) { [weak self] _ in self?.reconcile() }
         }
         do {
-            try process.run(); worker = process; began = Date()
+            if separately {
+                process.start(driver, arguments, directory: workspace,
+                              log: workspace.appendingPathComponent("logs/service.log"))
+            } else { try process.startAsChild(driver, arguments, directory: workspace) }
+            worker = process; began = Date()
             DispatchQueue.main.async { [weak self] in self?.menu.refreshNow() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self, self.worker === process else { return }
@@ -185,7 +189,7 @@ private final class ProductionController: NSObject, NSApplicationDelegate {
         guard !replied else { return }
         replied = true
         quitDeadline?.invalidate(); quitDeadline = nil
-        if let worker, worker.isRunning { kill(worker.processIdentifier, SIGKILL) }
+        if let worker, worker.isRunning, worker.processIdentifier > 1 { kill(worker.processIdentifier, SIGKILL) }
         NSApp.reply(toApplicationShouldTerminate: true)
     }
 

@@ -268,15 +268,15 @@ def install(bundle, applications=Path("/Applications"), login=True,
             service_log.write_text("")
             value = {
                 "Label": LABEL,
-                # Run the app, which spawns the driver as its child.
+                # Run the app, which starts the driver (see DriverJob.swift).
                 #
                 # This ran the driver directly for a while, to dodge the app's Screen Recording
                 # preflight. That trade was worse than the problem: Screen Recording is granted
                 # to a code signature, the driver is a separate executable with a separate one,
                 # and nothing the user can click grants the driver -- so the agent started,
-                # refused, exited, and was respawned every ten seconds for ever. A child process
-                # inherits the responsible process's access, so with the app in front there is
-                # one thing to grant and one place to grant it (Overview > Grant). It also means
+                # refused, exited, and was respawned every ten seconds for ever. With the app in
+                # front there is one thing to grant and one place to grant it (Overview > Grant),
+                # and the app can fall back to a child, which inherits its access. It also means
                 # the menu-bar item is always up, instead of depending on somebody launching
                 # the app by hand after every install.
                 "ProgramArguments": [str(destination / "Contents/MacOS/Oizys"), "--background"],
